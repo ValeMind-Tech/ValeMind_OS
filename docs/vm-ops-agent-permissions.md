@@ -80,6 +80,17 @@ O harness OpenCode rodando no mesmo usuário Windows (`Brian`) **não cria uma f
 > [!WARNING]
 > Enquanto o VM-OPS rodar sob o usuário Windows `Brian` com `.env` e `~/.valemind/config.json` legíveis no mesmo disco, o isolamento de pasta do OpenCode deve ser tratado como **conveniência operacional, não como barreira de segurança**. Para produção do VM-OPS, mova a execução para **container/VPS** (nível 1) ou **usuário Windows dedicado** (nível 2).
 
+### Caminho Mais Simples e Seguro para Isolar o VM-OPS e Integrar com o OpenBot
+
+Para evitar complexidade desnecessária e ainda assim garantir que o agente **não consiga ler** o token pessoal em `C:\Users\Brian\.valemind\config.json` nem o `.env` da aplicação:
+
+1. **Onde rodar o VM-OPS (mais simples):** rodar o OpenBot/VM-OPS na **VPS já usada pela equipe** (ou em um container Docker simples) — **não** na conta Windows pessoal do Brian onde ficam `.env` e `config.json`.
+2. **Como entregar a credencial:** injetar **apenas** duas variáveis de ambiente no processo do VM-OPS:
+   - `VALEMIND_URL=https://valemind-os.vercel.app`
+   - `VALEMIND_TOKEN=vm_live_...` *(token gerado no perfil **`vm_ops`** com validade de 30–90 dias)*
+3. **Sem arquivo de config local no ambiente do agente:** não rodar `vm login` no ambiente do VM-OPS (a `valemind-cli` prioriza `VALEMIND_TOKEN` automaticamente).
+4. **Se precisar testar no mesmo Windows antes de ir para a VPS:** criar um usuário Windows padrão separado (`valemind-bot`, sem acesso à pasta `C:\Users\Brian`) e rodar o OpenBot/OpenCode por lá apenas com `VALEMIND_TOKEN`.
+
 ---
 
 ## 5. Testes e Próximos Passos (Apenas Após Aprovação)
@@ -90,8 +101,8 @@ npm run test:security
 ```
 
 ### Checklist para publicação (somente após aprovação)
-1. Revisar PR/diff da branch `feat/vm-ops-permissions`.
-2. Aplicar a migration SQL [`drizzle/0001_vm_ops_permissions.sql`](../drizzle/0001_vm_ops_permissions.sql) no Neon Postgres.
+1. Revisar PR da branch `feat/vm-ops-permissions`.
+2. Aplicar a migration oficial [`drizzle/0008_vm_ops_permissions.sql`](../drizzle/0008_vm_ops_permissions.sql) (`npm run db:migrate`) no Neon Postgres.
 3. Fazer merge em `main` e publicar na Vercel.
-4. Preparar o ambiente isolado do VM-OPS (container/VPS ou usuário dedicado) **antes** de emitir o token definitivo.
-5. Em **Configurações → Tokens de API & CLI**, emitir um token com permissão **`VM-OPS (Agente restrito)`** e validade de 30 ou 90 dias, injetando-o exclusivamente via `VALEMIND_TOKEN` no ambiente isolado.
+4. Configurar `VALEMIND_URL` e `VALEMIND_TOKEN` no ambiente isolado do OpenBot (VPS/container) **antes** de emitir o token definitivo.
+5. Em **Configurações → Tokens de API & CLI**, emitir o token **`VM-OPS (Agente restrito)`** com validade definida (30 ou 90 dias).

@@ -12,11 +12,15 @@ function getPool(): Pool {
   }
 
   if (!globalForDb.pgPool) {
+    const connStr = process.env.DATABASE_URL;
+    const isLocalDb =
+      connStr.includes("127.0.0.1") ||
+      connStr.includes("localhost") ||
+      connStr.includes("sslmode=disable");
+
     globalForDb.pgPool = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl: {
-        rejectUnauthorized: true,
-      },
+      connectionString: connStr,
+      ssl: isLocalDb ? false : { rejectUnauthorized: true },
       max: 10,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
