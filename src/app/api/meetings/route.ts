@@ -9,7 +9,12 @@ import {
   projects,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import {
+  sanitizeMeetingForVmOps,
+  validateVmOpsWriteFields,
+  VM_OPS_MEETING_WRITE_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
 import { meetingInputSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import { getMeetingTemplateHtml } from "@/lib/meeting-templates";
@@ -21,32 +26,43 @@ import {
 } from "@/lib/api-utils";
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("meetings:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("meetings:read", {
+    pathname: "/api/meetings",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
   const meetingType = (searchParams.get("meetingType") ?? "").trim();
   const clientId = (searchParams.get("clientId") ?? "").trim();
   const projectId = (searchParams.get("projectId") ?? "").trim();
-  const leadId = (searchParams.get("leadId") ?? "").trim();
+  const leadId = auth.isVmOps ? "" : (searchParams.get("leadId") ?? "").trim();
 
   const conditions = [];
   if (search) {
     const pattern = `%${search}%`;
     conditions.push(
-      or(
-        ilike(meetings.title, pattern),
-        ilike(meetings.content, pattern),
-        ilike(meetings.topicsDiscussed, pattern),
-        ilike(meetings.decisions, pattern),
-        ilike(meetings.nextActions, pattern),
-        ilike(leads.company, pattern),
-        ilike(clients.company, pattern),
-        ilike(projects.name, pattern)
-      )
+      auth.isVmOps
+        ? or(
+            ilike(meetings.title, pattern),
+            ilike(meetings.content, pattern),
+            ilike(meetings.topicsDiscussed, pattern),
+            ilike(meetings.decisions, pattern),
+            ilike(meetings.nextActions, pattern),
+            ilike(clients.company, pattern),
+            ilike(projects.name, pattern)
+          )
+        : or(
+            ilike(meetings.title, pattern),
+            ilike(meetings.content, pattern),
+            ilike(meetings.topicsDiscussed, pattern),
+            ilike(meetings.decisions, pattern),
+            ilike(meetings.nextActions, pattern),
+            ilike(leads.company, pattern),
+            ilike(clients.company, pattern),
+            ilike(projects.name, pattern)
+          )
     );
   }
 
@@ -112,17 +128,47 @@ export async function GET(request: Request) {
     .where(conditions.length > 0 ? and(...conditions) : undefined)
     .orderBy(desc(meetings.meetingDate), desc(meetings.createdAt));
 
-  return NextResponse.json({ meetings: rows });
+  return NextResponse.json({
+    meetings: auth.isVmOps ? rows.map(sanitizeMeetingForVmOps) : rows,
+  });
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("meetings:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("meetings:write", {
+    pathname: "/api/meetings",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
+
+  if (auth.isVmOps) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_OPS_MEETING_WRITE_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "meeting",
+        entityId: auth.ctx.token?.id ?? authUser.id,
+        action: "vm_ops_denied",
+        description: `Tentativa bloqueada de criar reunião com campo(s) não autorizado(s): ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_ops em reuniões: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+  }
 
   try {
     const parsed = meetingInputSchema.safeParse(parsedBody.data);
@@ -179,6 +225,7 @@ export async function POST(request: Request) {
 
     await logActivity({
       userId: authUser.id,
+      actor: auth.ctx,
       entityType: created.projectId
         ? "project"
         : created.clientId
@@ -190,9 +237,17 @@ export async function POST(request: Request) {
         created.projectId ?? created.clientId ?? created.leadId ?? created.id,
       action: "meeting_created",
       description: `Ata de reunião "${created.title}" criada${created.decisions ? " com decisões documentadas" : ""}.`,
+      metadata: {
+        meetingId: created.id,
+        projectId: created.projectId,
+        clientId: created.clientId,
+      },
     });
 
-    return NextResponse.json({ meeting: created }, { status: 201 });
+    return NextResponse.json(
+      { meeting: auth.isVmOps ? sanitizeMeetingForVmOps(created) : created },
+      { status: 201 }
+    );
   } catch (err) {
     console.error("Erro ao criar reunião:", err);
     return NextResponse.json(

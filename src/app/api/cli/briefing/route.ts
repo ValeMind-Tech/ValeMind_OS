@@ -10,16 +10,18 @@ import {
   tasks,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { getTodayYmd, syncRecurringFinancialEntries } from "@/lib/finance";
 import { syncRecurringTaskRoutines } from "@/lib/routines";
 import { computeStrategicData } from "@/lib/strategic";
 
 export async function GET() {
-  const authUser = await requireApiUser("dashboard:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("dashboard:read", {
+    pathname: "/api/cli/briefing",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   await Promise.all([
     syncRecurringFinancialEntries(),

@@ -6,6 +6,7 @@ import {
   contractIpModeEnum,
   contractTemplateTypeEnum,
   credentialTypeEnum,
+  deletionApprovalEntityEnum,
   expenseTypeEnum,
   financialEntryTypeEnum,
   financialStatusEnum,
@@ -556,3 +557,10 @@ export const contractDocumentSchema = z.object({
 });
 
 export const contractDocumentPatchSchema = contractDocumentSchema.partial();
+
+export const deletionApprovalInputSchema = z.object({
+  entityType: z.enum(deletionApprovalEntityEnum.enumValues),
+  entityId: z.string().uuid("ID da entidade inválido"),
+  reason: optionalString,
+  expiresInHours: z.coerce.number().int().min(1).max(168).optional().default(24),
+});

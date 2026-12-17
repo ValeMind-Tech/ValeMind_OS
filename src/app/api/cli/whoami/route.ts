@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentAuthContext } from "@/lib/auth";
+import { getTokenCapabilitiesSummary } from "@/lib/agent-policy";
 
 export async function GET() {
   const ctx = await getCurrentAuthContext();
@@ -15,10 +16,13 @@ export async function GET() {
       user: {
         id: ctx.user.id,
         name: ctx.user.name,
-        email: ctx.user.email,
+        email: ctx.token?.accessLevel === "vm_ops" ? undefined : ctx.user.email,
         role: ctx.user.role,
       },
       token: ctx.token,
+      capabilities: ctx.token
+        ? getTokenCapabilitiesSummary(ctx.token.accessLevel)
+        : null,
     },
     {
       headers: {

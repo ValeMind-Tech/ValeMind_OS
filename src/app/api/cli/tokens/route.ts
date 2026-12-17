@@ -12,6 +12,23 @@ export async function GET() {
   if (!ctx) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
+  if (ctx.authMethod === "api_token" && ctx.token?.accessLevel === "vm_ops") {
+    await logActivity({
+      userId: ctx.user.id,
+      actor: ctx,
+      entityType: "system",
+      entityId: ctx.token.id,
+      action: "vm_ops_denied",
+      description: "Tentativa bloqueada do agente vm_ops de listar tokens de API.",
+    });
+    return NextResponse.json(
+      {
+        error: "Tokens do perfil vm_ops não podem listar ou gerenciar tokens.",
+        code: "FORBIDDEN",
+      },
+      { status: 403 }
+    );
+  }
 
   const rows = await db
     .select({
@@ -41,10 +58,25 @@ export async function POST(request: Request) {
   }
   if (
     ctx.authMethod === "api_token" &&
-    ctx.token?.accessLevel === "read_only"
+    ctx.token?.accessLevel !== "read_write"
   ) {
+    if (ctx.token?.accessLevel === "vm_ops") {
+      await logActivity({
+        userId: ctx.user.id,
+        actor: ctx,
+        entityType: "system",
+        entityId: ctx.token.id,
+        action: "vm_ops_denied",
+        description:
+          "Tentativa bloqueada do agente vm_ops de criar/elevar token de API.",
+      });
+    }
     return NextResponse.json(
-      { error: "Tokens somente leitura não podem criar novos tokens" },
+      {
+        error:
+          "Apenas sessões humanas ou tokens read_write podem criar novos tokens.",
+        code: "FORBIDDEN",
+      },
       { status: 403 }
     );
   }
@@ -61,19 +93,30 @@ export async function POST(request: Request) {
   }
 
   try {
+    const effectiveExpiresInDays =
+      parsed.data.accessLevel === "vm_ops" && !parsed.data.expiresInDays
+        ? 90
+        : parsed.data.expiresInDays;
+
     const { tokenRecord, plainToken } = await createApiToken({
       userId: ctx.user.id,
       name: parsed.data.name,
       accessLevel: parsed.data.accessLevel,
-      expiresInDays: parsed.data.expiresInDays,
+      expiresInDays: effectiveExpiresInDays,
     });
 
     await logActivity({
       userId: ctx.user.id,
+      actor: ctx,
       entityType: "user",
       entityId: ctx.user.id,
       action: "cli_token_created",
-      description: `Token de API/CLI "${tokenRecord.name}" (${tokenRecord.tokenPrefix}…) criado.`,
+      description: `Token de API/CLI "${tokenRecord.name}" (${tokenRecord.tokenPrefix}…, perfil ${tokenRecord.accessLevel}) criado.`,
+      metadata: {
+        createdTokenId: tokenRecord.id,
+        accessLevel: tokenRecord.accessLevel,
+        expiresAt: tokenRecord.expiresAt,
+      },
     });
 
     return NextResponse.json(

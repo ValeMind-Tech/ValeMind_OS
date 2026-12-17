@@ -57,6 +57,13 @@
       "when": 1796254898793,
       "tag": "0007_silly_albert_cleary",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797545102782,
+      "tag": "0008_vm_ops_permissions",
+      "breakpoints": true
     }
   ]
 }

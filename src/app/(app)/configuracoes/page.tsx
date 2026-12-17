@@ -28,7 +28,7 @@ interface ApiTokenItem {
   id: string;
   name: string;
   tokenPrefix: string;
-  accessLevel: "read_write" | "read_only";
+  accessLevel: "read_write" | "read_only" | "vm_ops";
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
@@ -82,9 +82,9 @@ export default function ConfiguracoesPage() {
   const [tokens, setTokens] = useState<ApiTokenItem[]>([]);
   const [loadingTokens, setLoadingTokens] = useState(true);
   const [tokenName, setTokenName] = useState("");
-  const [tokenAccess, setTokenAccess] = useState<"read_write" | "read_only">(
-    "read_write"
-  );
+  const [tokenAccess, setTokenAccess] = useState<
+    "read_write" | "read_only" | "vm_ops"
+  >("read_write");
   const [tokenExpiry, setTokenExpiry] = useState<string>("90");
   const [creatingToken, setCreatingToken] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -601,12 +601,15 @@ export default function ConfiguracoesPage() {
             <select
               value={tokenAccess}
               onChange={(e) =>
-                setTokenAccess(e.target.value as "read_write" | "read_only")
+                setTokenAccess(
+                  e.target.value as "read_write" | "read_only" | "vm_ops"
+                )
               }
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             >
               <option value="read_write">Leitura e escrita</option>
               <option value="read_only">Somente leitura</option>
+              <option value="vm_ops">VM-OPS (Agente restrito)</option>
             </select>
           </div>
           <div className="sm:col-span-2">
@@ -697,12 +700,16 @@ export default function ConfiguracoesPage() {
                           className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                             tok.accessLevel === "read_only"
                               ? "bg-sky-50 text-sky-700"
-                              : "bg-indigo-50 text-indigo-700"
+                              : tok.accessLevel === "vm_ops"
+                                ? "bg-teal-50 text-teal-800"
+                                : "bg-indigo-50 text-indigo-700"
                           }`}
                         >
                           {tok.accessLevel === "read_only"
                             ? "Somente leitura"
-                            : "Leitura e escrita"}
+                            : tok.accessLevel === "vm_ops"
+                              ? "VM-OPS (Restrito)"
+                              : "Leitura e escrita"}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 text-xs text-slate-600">

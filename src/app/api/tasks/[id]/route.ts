@@ -2,7 +2,15 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { projects, tasks } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import {
+  validateVmOpsWriteFields,
+  VM_OPS_TASK_WRITE_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
+import {
+  consumeDeletionApproval,
+  findActiveDeletionApproval,
+} from "@/lib/deletion-approvals";
 import { taskPatchSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import { TASK_STATUS_MAP } from "@/lib/constants";
@@ -16,16 +24,52 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("tasks:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID da tarefa inválido");
 
+  const auth = await requireApiAuth("tasks:write", {
+    pathname: `/api/tasks/${id}`,
+    method: "PATCH",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
+
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
+
+  let changedFields: string[] = [];
+  if (auth.isVmOps) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_OPS_TASK_WRITE_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "task",
+        entityId: id,
+        action: "vm_ops_denied",
+        description: `Tentativa bloqueada de atualizar tarefa com campo(s) não autorizado(s): ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_ops em tarefas: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+    changedFields = fieldCheck.allowedFieldsUsed;
+  } else if (
+    parsedBody.data &&
+    typeof parsedBody.data === "object" &&
+    !Array.isArray(parsedBody.data)
+  ) {
+    changedFields = Object.keys(parsedBody.data as Record<string, unknown>);
+  }
 
   try {
     const [existing] = await db
@@ -93,10 +137,22 @@ export async function PATCH(
     if (d.status && d.status !== existing.status) {
       await logActivity({
         userId: authUser.id,
+        actor: auth.ctx,
         entityType: updated.projectId ? "project" : "task",
         entityId: updated.projectId ?? updated.id,
         action: "task_status_changed",
         description: `Tarefa "${updated.title}" movida para ${TASK_STATUS_MAP[updated.status].label}.`,
+        metadata: { taskId: updated.id, changedFields },
+      });
+    } else if (auth.isVmOps || changedFields.length > 0) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: updated.projectId ? "project" : "task",
+        entityId: updated.projectId ?? updated.id,
+        action: "task_updated",
+        description: `Tarefa "${updated.title}" atualizada (${changedFields.join(", ")}).`,
+        metadata: { taskId: updated.id, changedFields },
       });
     }
 
@@ -114,17 +170,55 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("tasks:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID da tarefa inválido");
+
+  const auth = await requireApiAuth("tasks:write", {
+    pathname: `/api/tasks/${id}`,
+    method: "DELETE",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
+
+  let approvalId: string | null = null;
+  let approvedById: string | null = null;
+  let approvalReason: string | null = null;
+
+  if (auth.isVmOps) {
+    const approval = await findActiveDeletionApproval("task", id);
+    if (!approval) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "task",
+        entityId: id,
+        action: "vm_ops_denied",
+        description:
+          "Tentativa bloqueada de excluir tarefa sem aprovação prévia explícita.",
+        metadata: { method: "DELETE", pathname: `/api/tasks/${id}` },
+      });
+      return NextResponse.json(
+        {
+          error:
+            "Exclusão de tarefa bloqueada para o perfil vm_ops sem aprovação prévia explícita.",
+          code: "DELETION_NOT_APPROVED",
+        },
+        { status: 403 }
+      );
+    }
+    approvalId = approval.id;
+    approvedById = approval.approvedById;
+    approvalReason = approval.reason;
+  }
+
   const [deleted] = await db
     .delete(tasks)
     .where(eq(tasks.id, id))
-    .returning({ id: tasks.id });
+    .returning({
+      id: tasks.id,
+      title: tasks.title,
+      projectId: tasks.projectId,
+    });
 
   if (!deleted) {
     return NextResponse.json(
@@ -132,6 +226,28 @@ export async function DELETE(
       { status: 404 }
     );
   }
+
+  if (approvalId) {
+    await consumeDeletionApproval({
+      approvalId,
+      tokenId: auth.ctx.token?.id ?? null,
+    });
+  }
+
+  await logActivity({
+    userId: authUser.id,
+    actor: auth.ctx,
+    entityType: deleted.projectId ? "project" : "task",
+    entityId: deleted.projectId ?? deleted.id,
+    action: "task_deleted",
+    description: `Tarefa "${deleted.title}" excluída${approvalId ? " mediante aprovação prévia" : ""}.`,
+    metadata: {
+      taskId: deleted.id,
+      ...(approvalId
+        ? { approvalId, approvedById, approvalReason }
+        : {}),
+    },
+  });
 
   return NextResponse.json({ ok: true });
 }

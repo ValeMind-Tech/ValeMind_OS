@@ -11,7 +11,8 @@ import {
   projects,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import { sanitizeClientDetailForVmOps } from "@/lib/agent-policy";
 import { clientPatchSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import {
@@ -24,13 +25,14 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("clients:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do cliente inválido");
+
+  const auth = await requireApiAuth("clients:read", {
+    pathname: `/api/clients/${id}`,
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
   const [client] = await db
     .select({
       id: clients.id,
@@ -60,6 +62,49 @@ export async function GET(
 
   if (!client) {
     return NextResponse.json({ error: "Cliente não encontrado" }, { status: 404 });
+  }
+
+  if (auth.isVmOps) {
+    const [clientProjects, clientMeetings] = await Promise.all([
+      db
+        .select({
+          id: projects.id,
+          name: projects.name,
+          status: projects.status,
+          ownerId: projects.ownerId,
+          ownerName: users.name,
+          startDate: projects.startDate,
+          dueDate: projects.dueDate,
+          nextDelivery: projects.nextDelivery,
+          githubUrl: projects.githubUrl,
+          productionUrl: projects.productionUrl,
+          updatedAt: projects.updatedAt,
+        })
+        .from(projects)
+        .leftJoin(users, eq(projects.ownerId, users.id))
+        .where(eq(projects.clientId, id))
+        .orderBy(desc(projects.updatedAt)),
+      db
+        .select({
+          id: meetings.id,
+          title: meetings.title,
+          meetingDate: meetings.meetingDate,
+          decisions: meetings.decisions,
+          nextActions: meetings.nextActions,
+        })
+        .from(meetings)
+        .where(eq(meetings.clientId, id))
+        .orderBy(desc(meetings.meetingDate))
+        .limit(10),
+    ]);
+
+    return NextResponse.json(
+      sanitizeClientDetailForVmOps({
+        client,
+        projects: clientProjects,
+        meetings: clientMeetings,
+      })
+    );
   }
 
   const [
@@ -161,13 +206,15 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("clients:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do cliente inválido");
+
+  const auth = await requireApiAuth("clients:write", {
+    pathname: `/api/clients/${id}`,
+    method: "PATCH",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
@@ -240,13 +287,14 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("clients:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do cliente inválido");
+
+  const auth = await requireApiAuth("clients:write", {
+    pathname: `/api/clients/${id}`,
+    method: "DELETE",
+  });
+  if (!auth.ok) return auth.response;
   const [deleted] = await db
     .delete(clients)
     .where(eq(clients.id, id))

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
+import { NextResponse } from "next/server";
 import { redirect } from "next/navigation";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
@@ -15,6 +16,12 @@ import {
   type AuthUser,
   type Permission,
 } from "@/lib/permissions";
+import {
+  evaluateVmOpsRouteAccess,
+  INTERNAL_METHOD_HEADER,
+  INTERNAL_PATH_HEADER,
+} from "@/lib/agent-policy";
+import { logActivity } from "@/lib/activity";
 
 export const SESSION_COOKIE_NAME = "valemind_session";
 const SESSION_DURATION_DAYS = 14;
@@ -292,8 +299,15 @@ async function resolveApiTokenContext(
   const now = Date.now();
   const cached = apiTokenCache.get(tokenHash);
   if (cached && cached.expiresAt > now) {
-    if (cached.ctx?.token?.id) touchApiTokenLastUsed(cached.ctx.token.id);
-    return cached.ctx;
+    const tokenExpiresAt = cached.ctx?.token?.expiresAt
+      ? new Date(cached.ctx.token.expiresAt).getTime()
+      : null;
+    if (tokenExpiresAt !== null && tokenExpiresAt <= now) {
+      apiTokenCache.delete(tokenHash);
+    } else {
+      if (cached.ctx?.token?.id) touchApiTokenLastUsed(cached.ctx.token.id);
+      return cached.ctx;
+    }
   }
 
   const inflight = apiTokenInflight.get(tokenHash);
@@ -412,18 +426,123 @@ export async function requireUser(permission?: Permission): Promise<AuthUser> {
   return user;
 }
 
-export async function requireApiUser(
-  permission?: Permission
-): Promise<AuthUser | null> {
+export function isVmOpsContext(ctx: AuthContext | null | undefined): boolean {
+  return (
+    ctx?.authMethod === "api_token" && ctx.token?.accessLevel === "vm_ops"
+  );
+}
+
+export type ApiAuthResult =
+  | {
+      ok: true;
+      user: AuthUser;
+      ctx: AuthContext;
+      isVmOps: boolean;
+    }
+  | {
+      ok: false;
+      response: NextResponse;
+    };
+
+async function resolveRequestMeta(options?: {
+  pathname?: string;
+  method?: string;
+}): Promise<{ pathname: string | null; method: string | null }> {
+  if (options?.pathname && options?.method) {
+    return { pathname: options.pathname, method: options.method.toUpperCase() };
+  }
+  const reqHeaders = await headers();
+  return {
+    pathname: options?.pathname ?? reqHeaders.get(INTERNAL_PATH_HEADER),
+    method: (options?.method ?? reqHeaders.get(INTERNAL_METHOD_HEADER))?.toUpperCase() ?? null,
+  };
+}
+
+export async function requireApiAuth(
+  permission?: Permission,
+  options?: { pathname?: string; method?: string }
+): Promise<ApiAuthResult> {
   const ctx = await getCurrentAuthContext();
-  if (!ctx) return null;
+  if (!ctx) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Não autenticado", code: "UNAUTHENTICATED" },
+        { status: 401 }
+      ),
+    };
+  }
+
   if (
     ctx.authMethod === "api_token" &&
     ctx.token?.accessLevel === "read_only" &&
     permission?.endsWith(":write")
   ) {
-    return null;
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: "Token somente leitura não possui permissão de escrita.",
+          code: "FORBIDDEN",
+        },
+        { status: 403 }
+      ),
+    };
   }
-  if (permission && !hasPermission(ctx.user, permission)) return null;
-  return ctx.user;
+
+  if (isVmOpsContext(ctx)) {
+    const meta = await resolveRequestMeta(options);
+    const decision = evaluateVmOpsRouteAccess(meta.pathname, meta.method);
+    if (!decision.allowed) {
+      void logActivity({
+        userId: ctx.user.id,
+        actor: ctx,
+        entityType: "system",
+        entityId: ctx.token?.id ?? ctx.user.id,
+        action: "vm_ops_denied",
+        description: decision.reason ?? "Acesso negado para perfil vm_ops.",
+        metadata: {
+          pathname: meta.pathname,
+          method: meta.method,
+        },
+      });
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error:
+              decision.reason ??
+              "Operação não autorizada para o perfil vm_ops.",
+            code: "FORBIDDEN",
+          },
+          { status: 403 }
+        ),
+      };
+    }
+  }
+
+  if (permission && !hasPermission(ctx.user, permission)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Sem permissão para esta operação.", code: "FORBIDDEN" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    user: ctx.user,
+    ctx,
+    isVmOps: isVmOpsContext(ctx),
+  };
+}
+
+export async function requireApiUser(
+  permission?: Permission,
+  options?: { pathname?: string; method?: string }
+): Promise<AuthUser | null> {
+  const auth = await requireApiAuth(permission, options);
+  return auth.ok ? auth.user : null;
 }

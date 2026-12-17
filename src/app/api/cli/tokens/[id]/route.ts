@@ -16,10 +16,25 @@ export async function DELETE(
   }
   if (
     ctx.authMethod === "api_token" &&
-    ctx.token?.accessLevel === "read_only"
+    ctx.token?.accessLevel !== "read_write"
   ) {
+    if (ctx.token?.accessLevel === "vm_ops") {
+      await logActivity({
+        userId: ctx.user.id,
+        actor: ctx,
+        entityType: "system",
+        entityId: ctx.token.id,
+        action: "vm_ops_denied",
+        description:
+          "Tentativa bloqueada do agente vm_ops de revogar token de API.",
+      });
+    }
     return NextResponse.json(
-      { error: "Tokens somente leitura não podem revogar tokens" },
+      {
+        error:
+          "Apenas sessões humanas ou tokens read_write podem revogar tokens.",
+        code: "FORBIDDEN",
+      },
       { status: 403 }
     );
   }

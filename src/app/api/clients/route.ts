@@ -8,7 +8,8 @@ import {
   projects,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import { sanitizeClientListItemForVmOps } from "@/lib/agent-policy";
 import { clientInputSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import {
@@ -18,10 +19,11 @@ import {
 } from "@/lib/api-utils";
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("clients:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("clients:read", {
+    pathname: "/api/clients",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
@@ -32,12 +34,14 @@ export async function GET(request: Request) {
   if (search) {
     const pattern = `%${search}%`;
     conditions.push(
-      or(
-        ilike(clients.name, pattern),
-        ilike(clients.company, pattern),
-        ilike(clients.email, pattern),
-        ilike(clients.phone, pattern)
-      )
+      auth.isVmOps
+        ? or(ilike(clients.name, pattern), ilike(clients.company, pattern))
+        : or(
+            ilike(clients.name, pattern),
+            ilike(clients.company, pattern),
+            ilike(clients.email, pattern),
+            ilike(clients.phone, pattern)
+          )
     );
   }
   const statusCheck = validateEnumFilter(
@@ -106,14 +110,22 @@ export async function GET(request: Request) {
     };
   });
 
+  if (auth.isVmOps) {
+    return NextResponse.json({
+      clients: enriched.map(sanitizeClientListItemForVmOps),
+    });
+  }
+
   return NextResponse.json({ clients: enriched });
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("clients:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("clients:write", {
+    pathname: "/api/clients",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

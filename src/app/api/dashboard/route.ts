@@ -14,7 +14,7 @@ import {
   users,
   weeklyGoals,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { LEAD_STAGES, LEAD_STAGE_ORDER } from "@/lib/constants";
 import { isProjectOverdue, isTaskOverdue } from "@/lib/format";
 import {
@@ -34,10 +34,12 @@ function getPeriodStart(period: string): Date | null {
 }
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("dashboard:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("dashboard:read", {
+    pathname: "/api/dashboard",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   await syncRecurringFinancialEntries();
 
