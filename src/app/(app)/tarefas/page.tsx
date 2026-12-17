@@ -46,11 +46,8 @@ import {
   invalidateApiCache,
 } from "@/lib/client-cache";
 import { Modal } from "@/components/Modal";
-import {
-  TaskFormModal,
-  type SimpleProject,
-  type TaskRecord,
-} from "@/components/TaskFormModal";
+import { TaskDrawer } from "@/components/TaskDrawer";
+import type { SimpleProject, TaskRecord } from "@/components/TaskFormModal";
 import type { SimpleUser } from "@/components/LeadFormModal";
 import type { SimpleClient } from "@/components/ProjectFormModal";
 
@@ -78,13 +75,6 @@ const PRIORITY_RANK: Record<TaskPriority, number> = {
   alta: 1,
   media: 2,
   baixa: 3,
-};
-
-const PRIORITY_BORDER: Record<TaskPriority, string> = {
-  urgente: "border-l-rose-500",
-  alta: "border-l-amber-500",
-  media: "border-l-sky-400",
-  baixa: "border-l-slate-300",
 };
 
 const NEXT_STATUS: Record<TaskStatus, TaskStatus | null> = {
@@ -248,6 +238,13 @@ export default function TarefasPage() {
     projectFilter,
     assigneeFilter,
   ]);
+
+  useEffect(() => {
+    const onExternalUpdate = () => void loadData();
+    window.addEventListener("valemind:data-updated", onExternalUpdate);
+    return () =>
+      window.removeEventListener("valemind:data-updated", onExternalUpdate);
+  }, [loadData]);
 
   useEffect(() => {
     if (!search.trim()) {
@@ -515,7 +512,7 @@ export default function TarefasPage() {
           setDraggingId(null);
           setDragOverCol(null);
         }}
-        className={`group relative rounded-xl border border-slate-200/90 border-l-4 ${PRIORITY_BORDER[task.priority]} bg-white p-3 shadow-2xs transition hover:border-slate-300 hover:shadow-sm ${
+        className={`group relative rounded-xl border border-[#E6E6E0] bg-white p-3 transition-colors duration-150 hover:border-[#D5D5CC] ${
           isDragging ? "opacity-40 scale-[0.98]" : ""
         } ${done ? "opacity-75" : ""}`}
       >
@@ -1569,14 +1566,13 @@ export default function TarefasPage() {
         </div>
       )}
 
-      <TaskFormModal
+      <TaskDrawer
         open={formOpen}
         onClose={() => setFormOpen(false)}
         onSaved={loadData}
         users={users}
         projects={projects}
-        clients={clients}
-        initialTask={editingTask}
+        task={editingTask}
         defaultStatus={defaultModalStatus}
       />
     </div>

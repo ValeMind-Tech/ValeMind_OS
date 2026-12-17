@@ -76,7 +76,7 @@ export function MrrEvolutionChart({ data }: MrrEvolutionChartProps) {
             Realizado (contratos/pagamentos)
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-            <span className="h-0.5 w-4 border-t-2 border-dashed border-indigo-600" />
+            <span className="h-0.5 w-4 border-t-2 border-dashed border-[#0F766E]" />
             Projetado 2027
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
@@ -90,7 +90,7 @@ export function MrrEvolutionChart({ data }: MrrEvolutionChartProps) {
             <span className="font-semibold text-slate-900">
               {activePoint.label}
             </span>
-            <span className="text-indigo-700">
+            <span className="text-[#0F766E]">
               Proj.: <strong>{formatCurrency(activePoint.projected)}</strong>
             </span>
             <span className="text-amber-700">
@@ -121,8 +121,8 @@ export function MrrEvolutionChart({ data }: MrrEvolutionChartProps) {
         >
           <defs>
             <linearGradient id="mrrProjFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4f46e5" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="#4f46e5" stopOpacity="0.01" />
+              <stop offset="0%" stopColor="#0f766e" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#0f766e" stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
@@ -167,11 +167,11 @@ export function MrrEvolutionChart({ data }: MrrEvolutionChartProps) {
             strokeDasharray="2 4"
           />
 
-          {/* Projected Line (dashed indigo) */}
+          {/* Projected Line (dashed teal) */}
           <path
             d={buildPath(projectedPts)}
             fill="none"
-            stroke="#4f46e5"
+            stroke="#0f766e"
             strokeWidth="2.5"
             strokeDasharray="6 4"
           />
@@ -212,7 +212,7 @@ export function MrrEvolutionChart({ data }: MrrEvolutionChartProps) {
                   cx={cx}
                   cy={yAt(d.projected)}
                   r={isHovered ? 5.5 : isKeyMilestone ? 4 : 2.5}
-                  fill="#4f46e5"
+                  fill="#0f766e"
                   stroke="#ffffff"
                   strokeWidth="1.5"
                 />

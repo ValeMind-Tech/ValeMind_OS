@@ -19,6 +19,7 @@ import {
   formatDate,
 } from "@/lib/format";
 import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
+import { SectionTabs, COMMERCIAL_TABS } from "@/components/SectionTabs";
 import {
   ProposalFormModal,
   type ProposalRecord,
@@ -135,13 +136,15 @@ export default function PropostasPage() {
     .reduce((acc, p) => acc + Number(p.totalValue ?? 0), 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <SectionTabs items={COMMERCIAL_TABS} />
+
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#141413]">
             Propostas Comerciais
           </h1>
-          <p className="mt-0.5 text-sm text-slate-500">
+          <p className="mt-0.5 text-sm text-[#575751]">
             Controle de propostas enviadas, valores, mensalidades e aprovação integrada ao funil.
           </p>
         </div>
@@ -151,7 +154,7 @@ export default function PropostasPage() {
             setEditing(null);
             setFormOpen(true);
           }}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-500"
+          className="inline-flex items-center gap-2 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
         >
           <Plus className="h-4 w-4" />
           Nova Proposta

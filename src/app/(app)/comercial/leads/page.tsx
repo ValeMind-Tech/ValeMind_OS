@@ -24,6 +24,7 @@ import {
 import type { LeadStage } from "@/db/schema";
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
+import { SectionTabs, COMMERCIAL_TABS } from "@/components/SectionTabs";
 import { Modal } from "@/components/Modal";
 import {
   LeadFormModal,
@@ -244,15 +245,17 @@ export default function LeadsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <SectionTabs items={COMMERCIAL_TABS} />
+
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#141413]">
             Leads
           </h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Prospecção comercial, follow-ups e conversão em Cliente + Projeto.
+          <p className="mt-0.5 text-sm text-[#575751]">
+            Prospecção comercial, follow-ups e conversão em Cliente + Workspace.
           </p>
         </div>
         <div className="flex items-center gap-2.5">

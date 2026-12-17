@@ -9,6 +9,7 @@ import {
   projects,
   proposals,
   recurringPayments,
+  strategicPortfolio,
   tasks,
   users,
   weeklyGoals,
@@ -98,27 +99,40 @@ export async function GET(request: Request) {
       .select({
         id: projects.id,
         name: projects.name,
+        description: projects.description,
         status: projects.status,
+        startDate: projects.startDate,
         dueDate: projects.dueDate,
         nextDelivery: projects.nextDelivery,
         soldValue: projects.soldValue,
         monthlyFee: projects.monthlyFee,
         clientId: projects.clientId,
         clientCompany: clients.company,
+        clientStatus: clients.status,
+        ownerId: projects.ownerId,
         ownerName: users.name,
+        portfolioName: strategicPortfolio.name,
       })
       .from(projects)
       .innerJoin(clients, eq(projects.clientId, clients.id))
-      .leftJoin(users, eq(projects.ownerId, users.id)),
+      .leftJoin(users, eq(projects.ownerId, users.id))
+      .leftJoin(
+        strategicPortfolio,
+        eq(projects.portfolioCategoryId, strategicPortfolio.id)
+      ),
     db
       .select({
         id: tasks.id,
         title: tasks.title,
+        description: tasks.description,
         status: tasks.status,
         priority: tasks.priority,
+        category: tasks.category,
         dueDate: tasks.dueDate,
         projectId: tasks.projectId,
         projectName: projects.name,
+        clientId: tasks.clientId,
+        assigneeId: tasks.assigneeId,
         assigneeName: users.name,
       })
       .from(tasks)
@@ -252,6 +266,103 @@ export async function GET(request: Request) {
     })
     .slice(0, 6);
 
+  // Detalhamento de projetos ativos com progresso de tarefas e ordenação por prioridade visual
+  const STAGE_PRIORITY: Record<string, number> = {
+    homologacao: 1,
+    desenvolvimento: 2,
+    planejamento: 3,
+    producao: 4,
+    manutencao: 5,
+  };
+
+  const tasksByProject = new Map<
+    string,
+    {
+      total: number;
+      completed: number;
+      pending: typeof allTasks;
+    }
+  >();
+
+  for (const t of allTasks) {
+    if (!t.projectId) continue;
+    const bucket = tasksByProject.get(t.projectId) ?? {
+      total: 0,
+      completed: 0,
+      pending: [],
+    };
+    bucket.total += 1;
+    if (t.status === "concluido") {
+      bucket.completed += 1;
+    } else {
+      bucket.pending.push(t);
+    }
+    tasksByProject.set(t.projectId, bucket);
+  }
+
+  const activeProjectsList = activeProjects
+    .map((p) => {
+      const bucket = tasksByProject.get(p.id) ?? {
+        total: 0,
+        completed: 0,
+        pending: [],
+      };
+      const isInternal =
+        p.clientStatus === "pausado" ||
+        p.clientCompany.toLowerCase().includes("valemind");
+      return {
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        status: p.status,
+        startDate: p.startDate,
+        dueDate: p.dueDate,
+        nextDelivery: p.nextDelivery,
+        soldValue: p.soldValue ? Number(p.soldValue) : null,
+        monthlyFee: p.monthlyFee ? Number(p.monthlyFee) : null,
+        clientId: p.clientId,
+        clientCompany: p.clientCompany,
+        isInternal,
+        ownerName: p.ownerName,
+        portfolioName: p.portfolioName,
+        tasksTotal: bucket.total,
+        tasksCompleted: bucket.completed,
+        tasksPending: bucket.pending.length,
+        nextTasks: bucket.pending.slice(0, 4).map((t) => ({
+          id: t.id,
+          title: t.title,
+          description: t.description,
+          status: t.status,
+          priority: t.priority,
+          category: t.category,
+          dueDate: t.dueDate,
+          projectId: t.projectId,
+          projectName: t.projectName,
+          clientId: t.clientId,
+          assigneeId: t.assigneeId,
+          assigneeName: t.assigneeName,
+        })),
+      };
+    })
+    .sort((a, b) => {
+      if (a.isInternal !== b.isInternal) return a.isInternal ? 1 : -1;
+      const pa = STAGE_PRIORITY[a.status] ?? 9;
+      const pb = STAGE_PRIORITY[b.status] ?? 9;
+      if (pa !== pb) return pa - pb;
+      if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+      if (a.dueDate) return -1;
+      if (b.dueDate) return 1;
+      return a.name.localeCompare(b.name);
+    });
+
+  const stageCounts = {
+    planejamento: activeProjects.filter((p) => p.status === "planejamento").length,
+    desenvolvimento: activeProjects.filter((p) => p.status === "desenvolvimento").length,
+    homologacao: activeProjects.filter((p) => p.status === "homologacao").length,
+    producao: activeProjects.filter((p) => p.status === "producao").length,
+    manutencao: activeProjects.filter((p) => p.status === "manutencao").length,
+  };
+
   const totalSoldRevenue = allProjects.reduce(
     (acc, p) => acc + Number(p.soldValue ?? 0),
     0
@@ -305,6 +416,10 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     period,
+    currentUser: {
+      id: authUser.id,
+      name: authUser.name,
+    },
     commercial: {
       newLeadsCount,
       contactedCount,
@@ -328,6 +443,8 @@ export async function GET(request: Request) {
       totalSoldRevenue,
       activeMrr,
       upcomingDeliveries,
+      activeProjectsList,
+      stageCounts,
     },
     financial: {
       receivedThisMonth,
@@ -343,7 +460,7 @@ export async function GET(request: Request) {
       pendingTasksCount: pendingTasks.length,
       overdueTasksCount: overdueTasks.length,
       completedTasksCount,
-      upcomingTasks: pendingTasks.slice(0, 6),
+      upcomingTasks: pendingTasks.slice(0, 50),
     },
     weeklyGoals: {
       weekStart: currentWeekStart,

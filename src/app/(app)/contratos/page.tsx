@@ -37,6 +37,7 @@ import {
   type ClientTemplateData,
   type CompanyTemplateData,
 } from "@/lib/contract-templates";
+import { SectionTabs, FINANCE_TABS } from "@/components/SectionTabs";
 import { Modal } from "@/components/Modal";
 
 interface ContractListItem {
@@ -354,21 +355,23 @@ export default function ContratosPage() {
   const missingCompanyCnpj = !company.cnpj;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <SectionTabs items={FINANCE_TABS} />
+
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#141413]">
             Contratos Jurídicos
           </h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            Emissão padronizada em PDF com os dados do CNPJ da ValeMind, cláusulas legais (CC, Lei do Software e LGPD) e controle de assinatura.
+          <p className="mt-0.5 text-sm text-[#575751]">
+            Emissão padronizada em PDF com os dados do CNPJ da ValeMind, cláusulas legais e controle de assinatura.
           </p>
         </div>
         <button
           type="button"
           onClick={openNewContract}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-500"
+          className="inline-flex items-center gap-2 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
         >
           <Plus className="h-4 w-4" />
           Emitir Contrato

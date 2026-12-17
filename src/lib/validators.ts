@@ -29,6 +29,13 @@ const optionalString = z
   .nullable()
   .transform((val) => (val && val.length > 0 ? val : null));
 
+const patchOptionalString = z
+  .string()
+  .trim()
+  .nullable()
+  .transform((val) => (val && val.length > 0 ? val : null))
+  .optional();
+
 const optionalUuid = z
   .string()
   .trim()
@@ -41,6 +48,19 @@ const optionalUuid = z
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val),
     "ID inválido"
   );
+
+const patchOptionalUuid = z
+  .string()
+  .trim()
+  .nullable()
+  .transform((val) => (val && val.length > 0 ? val : null))
+  .refine(
+    (val) =>
+      val === null ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val),
+    "ID inválido"
+  )
+  .optional();
 
 export const importantLinkSchema = z.object({
   label: z.string().trim().min(1, "Informe o rótulo do link"),
@@ -194,20 +214,20 @@ export const projectInputSchema = z
 export const projectPatchSchema = z.object({
   name: z.string().trim().min(1, "Nome do projeto é obrigatório").optional(),
   clientId: z.string().uuid("Selecione um cliente válido").optional(),
-  description: optionalString,
-  ownerId: optionalUuid,
-  portfolioCategoryId: optionalUuid,
+  description: patchOptionalString,
+  ownerId: patchOptionalUuid,
+  portfolioCategoryId: patchOptionalUuid,
   participantIds: z.array(z.string().uuid()).optional(),
   status: z.enum(projectStatusEnum.enumValues).optional(),
-  startDate: optionalString,
-  dueDate: optionalString,
-  nextDelivery: optionalString,
+  startDate: patchOptionalString,
+  dueDate: patchOptionalString,
+  nextDelivery: patchOptionalString,
   soldValue: z.union([z.string(), z.number()]).optional().nullable(),
   monthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
-  githubUrl: optionalString,
-  productionUrl: optionalString,
+  githubUrl: patchOptionalString,
+  productionUrl: patchOptionalString,
   importantLinks: z.array(importantLinkSchema).optional(),
-  notes: optionalString,
+  notes: patchOptionalString,
 });
 
 export const proposalInputSchema = z.object({
@@ -440,15 +460,15 @@ export const financialEntrySchema = z
 
 export const financialEntryPatchSchema = z.object({
   clientId: z.string().uuid("Selecione um cliente válido").optional(),
-  projectId: optionalUuid,
+  projectId: patchOptionalUuid,
   description: z.string().trim().min(1, "Descrição é obrigatória").optional(),
   entryType: z.enum(financialEntryTypeEnum.enumValues).optional(),
   amount: z.union([z.string(), z.number()]).optional(),
   dueDate: z.string().trim().min(8, "Data de vencimento é obrigatória").optional(),
-  paidAt: optionalString,
+  paidAt: patchOptionalString,
   status: z.enum(financialStatusEnum.enumValues).optional(),
-  paymentMethod: optionalString,
-  notes: optionalString,
+  paymentMethod: patchOptionalString,
+  notes: patchOptionalString,
 });
 
 export const meetingInputSchema = z.object({

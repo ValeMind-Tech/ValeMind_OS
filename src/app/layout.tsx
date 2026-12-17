@@ -29,7 +29,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" className={inter.variable} suppressHydrationWarning>
       <body
-        className="min-h-screen bg-slate-50 text-slate-900 antialiased"
+        className="min-h-screen bg-[#F7F7F5] text-[#141413] antialiased"
         suppressHydrationWarning
       >
         {children}
