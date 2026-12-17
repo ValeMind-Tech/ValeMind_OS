@@ -11,10 +11,7 @@ import {
   validateVmOpsWriteFields,
   VM_OPS_MEETING_WRITE_ALLOWED_FIELDS,
 } from "@/lib/agent-policy";
-import {
-  consumeDeletionApproval,
-  findActiveDeletionApproval,
-} from "@/lib/deletion-approvals";
+import { executeApprovedMeetingDeletion } from "@/lib/deletion-approvals";
 import {
   invalidIdResponse,
   isValidUuid,
@@ -247,13 +244,13 @@ export async function DELETE(
   if (!auth.ok) return auth.response;
   const authUser = auth.user;
 
-  let approvalId: string | null = null;
-  let approvedById: string | null = null;
-  let approvalReason: string | null = null;
-
   if (auth.isVmOps) {
-    const approval = await findActiveDeletionApproval("meeting", id);
-    if (!approval) {
+    const atomic = await executeApprovedMeetingDeletion({
+      meetingId: id,
+      tokenId: auth.ctx.token?.id ?? null,
+    });
+
+    if (atomic.outcome === "not_approved") {
       await logActivity({
         userId: authUser.id,
         actor: auth.ctx,
@@ -273,9 +270,30 @@ export async function DELETE(
         { status: 403 }
       );
     }
-    approvalId = approval.id;
-    approvedById = approval.approvedById;
-    approvalReason = approval.reason;
+
+    if (atomic.outcome === "not_found") {
+      return NextResponse.json(
+        { error: "Reunião não encontrada" },
+        { status: 404 }
+      );
+    }
+
+    await logActivity({
+      userId: authUser.id,
+      actor: auth.ctx,
+      entityType: atomic.deleted.projectId ? "project" : "meeting",
+      entityId: atomic.deleted.projectId ?? atomic.deleted.id,
+      action: "meeting_deleted",
+      description: `Ata de reunião "${atomic.deleted.title}" excluída mediante aprovação prévia.`,
+      metadata: {
+        meetingId: atomic.deleted.id,
+        approvalId: atomic.approval.id,
+        approvedById: atomic.approval.approvedById,
+        approvalReason: atomic.approval.reason,
+      },
+    });
+
+    return NextResponse.json({ ok: true });
   }
 
   const [deleted] = await db
@@ -294,24 +312,14 @@ export async function DELETE(
     );
   }
 
-  if (approvalId) {
-    await consumeDeletionApproval({
-      approvalId,
-      tokenId: auth.ctx.token?.id ?? null,
-    });
-  }
-
   await logActivity({
     userId: authUser.id,
     actor: auth.ctx,
     entityType: deleted.projectId ? "project" : "meeting",
     entityId: deleted.projectId ?? deleted.id,
     action: "meeting_deleted",
-    description: `Ata de reunião "${deleted.title}" excluída${approvalId ? " mediante aprovação prévia" : ""}.`,
-    metadata: {
-      meetingId: deleted.id,
-      ...(approvalId ? { approvalId, approvedById, approvalReason } : {}),
-    },
+    description: `Ata de reunião "${deleted.title}" excluída.`,
+    metadata: { meetingId: deleted.id },
   });
 
   return NextResponse.json({ ok: true });

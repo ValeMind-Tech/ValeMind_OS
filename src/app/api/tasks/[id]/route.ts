@@ -7,10 +7,7 @@ import {
   validateVmOpsWriteFields,
   VM_OPS_TASK_WRITE_ALLOWED_FIELDS,
 } from "@/lib/agent-policy";
-import {
-  consumeDeletionApproval,
-  findActiveDeletionApproval,
-} from "@/lib/deletion-approvals";
+import { executeApprovedTaskDeletion } from "@/lib/deletion-approvals";
 import { taskPatchSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import { TASK_STATUS_MAP } from "@/lib/constants";
@@ -180,13 +177,13 @@ export async function DELETE(
   if (!auth.ok) return auth.response;
   const authUser = auth.user;
 
-  let approvalId: string | null = null;
-  let approvedById: string | null = null;
-  let approvalReason: string | null = null;
-
   if (auth.isVmOps) {
-    const approval = await findActiveDeletionApproval("task", id);
-    if (!approval) {
+    const atomic = await executeApprovedTaskDeletion({
+      taskId: id,
+      tokenId: auth.ctx.token?.id ?? null,
+    });
+
+    if (atomic.outcome === "not_approved") {
       await logActivity({
         userId: authUser.id,
         actor: auth.ctx,
@@ -206,9 +203,30 @@ export async function DELETE(
         { status: 403 }
       );
     }
-    approvalId = approval.id;
-    approvedById = approval.approvedById;
-    approvalReason = approval.reason;
+
+    if (atomic.outcome === "not_found") {
+      return NextResponse.json(
+        { error: "Tarefa não encontrada" },
+        { status: 404 }
+      );
+    }
+
+    await logActivity({
+      userId: authUser.id,
+      actor: auth.ctx,
+      entityType: atomic.deleted.projectId ? "project" : "task",
+      entityId: atomic.deleted.projectId ?? atomic.deleted.id,
+      action: "task_deleted",
+      description: `Tarefa "${atomic.deleted.title}" excluída mediante aprovação prévia.`,
+      metadata: {
+        taskId: atomic.deleted.id,
+        approvalId: atomic.approval.id,
+        approvedById: atomic.approval.approvedById,
+        approvalReason: atomic.approval.reason,
+      },
+    });
+
+    return NextResponse.json({ ok: true });
   }
 
   const [deleted] = await db
@@ -227,26 +245,14 @@ export async function DELETE(
     );
   }
 
-  if (approvalId) {
-    await consumeDeletionApproval({
-      approvalId,
-      tokenId: auth.ctx.token?.id ?? null,
-    });
-  }
-
   await logActivity({
     userId: authUser.id,
     actor: auth.ctx,
     entityType: deleted.projectId ? "project" : "task",
     entityId: deleted.projectId ?? deleted.id,
     action: "task_deleted",
-    description: `Tarefa "${deleted.title}" excluída${approvalId ? " mediante aprovação prévia" : ""}.`,
-    metadata: {
-      taskId: deleted.id,
-      ...(approvalId
-        ? { approvalId, approvedById, approvalReason }
-        : {}),
-    },
+    description: `Tarefa "${deleted.title}" excluída.`,
+    metadata: { taskId: deleted.id },
   });
 
   return NextResponse.json({ ok: true });

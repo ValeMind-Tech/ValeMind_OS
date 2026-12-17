@@ -38,6 +38,7 @@ Todas as restrições são aplicadas **exclusivamente no servidor** em 3 camadas
 
 - **Exclusões (`DELETE`):** bloqueadas por padrão em todas as rotas.
   - **Exceção controlada (exclusão de itens aprovados):** apenas `DELETE /api/tasks/:id` e `DELETE /api/meetings/:id` podem ser executados pelo `vm_ops` **se e somente se** existir uma aprovação humana ativa, não consumida e não expirada na tabela `deletion_approvals`.
+  - A validação (com lock `FOR UPDATE`), a exclusão do registro e o consumo da aprovação (`consumed_at` / `consumed_by_token_id`) ocorrem em uma **única transação atômica** no PostgreSQL.
   - A aprovação só pode ser emitida por sessão web humana ou token `read_write` via `POST /api/approvals/deletions` (o agente `vm_ops` é bloqueado com `403` e não pode se autoaprovar). Cada aprovação é **de uso único** e tem validade configurável (padrão 24h).
   - `DELETE` em projetos, clientes, financeiro, contratos, cofre e tokens é **sempre bloqueado**, sem exceção.
 - **Financeiro:** `/api/financial`, `/api/financial/*`, `/api/financial/contracts`, `/api/financial/expenses/*`.
@@ -54,7 +55,7 @@ Todas as restrições são aplicadas **exclusivamente no servidor** em 3 camadas
 - **Auditoria (`activities`):**
   - Novas colunas opcionais `actor_token_id` (FK para `api_tokens.id`) e `metadata` (JSONB).
   - Toda criação, atualização, exclusão aprovada ou tentativa bloqueada (`vm_ops_denied`) registra: identidade do token (`tokenId`, `tokenName`, `tokenPrefix`, `accessLevel`), campos alterados (`changedFields`) e prefixo legível na timeline (`[Agente vm_ops: <nome> (<prefixo>…)]`).
-- **Expiração imediata (correção de cache):** `resolveApiTokenContext` em `src/lib/auth.ts` agora valida `token.expiresAt <= now` mesmo para entradas no cache em memória de 30s, evitando uso pós-expiração.
+- **Revogação e expiração imediatas entre instâncias:** tokens `vm_ops` **nunca** são armazenados no cache em memória de `src/lib/auth.ts` — cada requisição valida `revoked_at IS NULL` e `expires_at` diretamente no PostgreSQL, garantindo revogação imediata inclusive entre múltiplas instâncias serverless na Vercel. Para demais tokens (`read_only`/`read_write`), o cache valida `token.expiresAt <= now` antes de servir.
 - **Validade padrão para `vm_ops`:** tokens `vm_ops` criados sem validade explícita recebem expiração padrão de **90 dias** no servidor (`POST /api/cli/tokens`), podendo ser configurados para 30/90/365 dias e revogados instantaneamente via `DELETE /api/cli/tokens/:id` ou pela interface em **Configurações**.
 
 ---

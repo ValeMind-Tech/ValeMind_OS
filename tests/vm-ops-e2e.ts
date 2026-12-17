@@ -261,14 +261,42 @@ async function main() {
     reason: "Aprovado para remoção em teste E2E",
   });
   assert.equal(humanApprove.status, 201, humanApprove.text);
+  const taskApprovalId = (humanApprove.json!.approval as { id: string }).id;
 
-  // Agora vm_ops consegue excluir a tarefa aprovada (uso único)
+  // Agora vm_ops consegue excluir a tarefa aprovada (uso único e atômico)
   const approvedDel = await api("DELETE", `/api/tasks/${taskId}`, vmOpsToken);
   assert.equal(approvedDel.status, 200, approvedDel.text);
 
+  // Confirma consumo atômico da aprovação no PostgreSQL e bloqueio em reutilização
+  const { rows: [consumedTaskApproval] } = await pool.query(
+    `SELECT consumed_at, consumed_by_token_id FROM deletion_approvals WHERE id = $1`,
+    [taskApprovalId]
+  );
+  assert.ok(consumedTaskApproval.consumed_at, "Aprovação de tarefa deveria estar consumida");
+  assert.equal(consumedTaskApproval.consumed_by_token_id, vmOpsTokenId);
+  assert.equal((await api("DELETE", `/api/tasks/${taskId}`, vmOpsToken)).status, 403);
+
   // Reunião sem aprovação continua bloqueada
   assert.equal((await api("DELETE", `/api/meetings/${meetingId}`, vmOpsToken)).status, 403);
-  console.log("✔ Bloqueio de DELETE padrão + exclusão mediante aprovação humana (sem autoaprovação)");
+
+  // Valida exclusão concorrente de reunião aprovada (exatamente 1x 200 e 1x 403 via lock FOR UPDATE)
+  const meetApprove = await api("POST", "/api/approvals/deletions", adminToken, {
+    entityType: "meeting",
+    entityId: meetingId,
+    reason: "Teste de concorrência atômica",
+  });
+  assert.equal(meetApprove.status, 201, meetApprove.text);
+  const [raceA, raceB] = await Promise.all([
+    api("DELETE", `/api/meetings/${meetingId}`, vmOpsToken),
+    api("DELETE", `/api/meetings/${meetingId}`, vmOpsToken),
+  ]);
+  const raceStatuses = [raceA.status, raceB.status].sort((a, b) => a - b);
+  assert.deepEqual(
+    raceStatuses,
+    [200, 403],
+    `Exclusão concorrente deveria resultar em [200, 403], veio ${JSON.stringify(raceStatuses)}`
+  );
+  console.log("✔ Bloqueio de DELETE padrão + exclusão atômica com aprovação humana (incluindo concorrência)");
 
   // 8. Bloqueio de financeiro, contratos, cofre, comercial, admin e elevação de token
   const forbiddenEndpoints: Array<[string, string, unknown?]> = [
@@ -295,16 +323,34 @@ async function main() {
   }
   console.log("✔ Bloqueio completo de financeiro, contratos, cofre, comercial, tokens e endpoints não autorizados");
 
-  // 9. Expiração e revogação real no banco
+  // 9. Expiração e revogação imediata (inclusive simulando revogação em outra instância)
   const expRes = await api("GET", "/api/tasks", expiredVmOpsToken);
   assert.equal(expRes.status, 401);
+
+  // Cria token vm_ops adicional, executa chamada válida e revoga diretamente no Postgres
+  // (sem passar por DELETE /api/cli/tokens/:id desta instância) para provar ausência de cache em memória
+  const createTok2 = await api("POST", "/api/cli/tokens", adminToken, {
+    name: "VM-OPS Cross-Instance Revoke",
+    accessLevel: "vm_ops",
+    expiresInDays: 7,
+  });
+  assert.equal(createTok2.status, 201, createTok2.text);
+  const vmOpsToken2 = createTok2.json!.token as string;
+  const vmOpsToken2Id = (createTok2.json!.tokenMeta as { id: string }).id;
+  assert.equal((await api("GET", "/api/tasks", vmOpsToken2)).status, 200);
+  await pool.query(`UPDATE api_tokens SET revoked_at = now() WHERE id = $1`, [vmOpsToken2Id]);
+  assert.equal(
+    (await api("GET", "/api/tasks", vmOpsToken2)).status,
+    401,
+    "Token vm_ops revogado em outra instância deveria ser rejeitado imediatamente (401)"
+  );
 
   const revokeRes = await api("DELETE", `/api/cli/tokens/${vmOpsTokenId}`, adminToken);
   assert.equal(revokeRes.status, 200);
 
   const afterRevoke = await api("GET", "/api/tasks", vmOpsToken);
   assert.equal(afterRevoke.status, 401);
-  console.log("✔ Expiração e revogação imediata validadas no servidor");
+  console.log("✔ Expiração e revogação imediata (mesma instância e entre instâncias) validadas");
 
   // 10. Compatibilidade com read_only, read_write e CLI `vm`
   assert.equal((await api("GET", "/api/financial", readOnlyToken)).status, 200);

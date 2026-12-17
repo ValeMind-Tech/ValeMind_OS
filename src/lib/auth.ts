@@ -368,10 +368,16 @@ async function resolveApiTokenContext(
       }
 
       if (ctx) {
-        apiTokenCache.set(tokenHash, {
-          ctx,
-          expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
-        });
+        // Tokens `vm_ops` nunca entram no cache em memória para garantir revogação
+        // e expiração imediatas inclusive entre múltiplas instâncias serverless.
+        if (ctx.token?.accessLevel !== "vm_ops") {
+          apiTokenCache.set(tokenHash, {
+            ctx,
+            expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+          });
+        } else {
+          apiTokenCache.delete(tokenHash);
+        }
         if (ctx.token?.id) touchApiTokenLastUsed(ctx.token.id);
       } else {
         apiTokenCache.delete(tokenHash);
