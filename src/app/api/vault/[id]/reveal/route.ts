@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { secrets } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { decryptSecret } from "@/lib/vault";
 import { invalidIdResponse, isValidUuid } from "@/lib/api-utils";
 import { logActivity } from "@/lib/activity";
@@ -11,15 +11,17 @@ export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("vault:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) {
     return invalidIdResponse("ID da credencial inválido");
   }
+
+  const auth = await requireApiAuth("vault:read", {
+    pathname: `/api/vault/${id}/reveal`,
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const [row] = await db
     .select({

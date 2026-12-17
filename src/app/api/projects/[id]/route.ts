@@ -13,7 +13,13 @@ import {
   tasks,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import {
+  sanitizeProjectDetailForVmOps,
+  sanitizeProjectForVmOps,
+  validateVmOpsWriteFields,
+  VM_OPS_PROJECT_PATCH_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
 import { projectPatchSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
 import { logActivity } from "@/lib/activity";
@@ -28,13 +34,14 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("projects:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do projeto inválido");
+
+  const auth = await requireApiAuth("projects:read", {
+    pathname: `/api/projects/${id}`,
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
   const [project] = await db
     .select({
       id: projects.id,
@@ -104,24 +111,28 @@ export async function GET(
       .leftJoin(users, eq(tasks.assigneeId, users.id))
       .where(eq(tasks.projectId, id))
       .orderBy(asc(tasks.dueDate), desc(tasks.updatedAt)),
-    db
-      .select()
-      .from(recurringPayments)
-      .where(eq(recurringPayments.projectId, id))
-      .limit(1),
-    db
-      .select({
-        id: financialEntries.id,
-        description: financialEntries.description,
-        entryType: financialEntries.entryType,
-        amount: financialEntries.amount,
-        dueDate: financialEntries.dueDate,
-        paidAt: financialEntries.paidAt,
-        status: financialEntries.status,
-      })
-      .from(financialEntries)
-      .where(eq(financialEntries.projectId, id))
-      .orderBy(asc(financialEntries.dueDate)),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(recurringPayments)
+          .where(eq(recurringPayments.projectId, id))
+          .limit(1),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: financialEntries.id,
+            description: financialEntries.description,
+            entryType: financialEntries.entryType,
+            amount: financialEntries.amount,
+            dueDate: financialEntries.dueDate,
+            paidAt: financialEntries.paidAt,
+            status: financialEntries.status,
+          })
+          .from(financialEntries)
+          .where(eq(financialEntries.projectId, id))
+          .orderBy(asc(financialEntries.dueDate)),
     db
       .select({
         id: meetings.id,
@@ -134,19 +145,21 @@ export async function GET(
       .where(eq(meetings.projectId, id))
       .orderBy(desc(meetings.meetingDate))
       .limit(10),
-    db
-      .select({
-        id: secrets.id,
-        name: secrets.name,
-        service: secrets.service,
-        url: secrets.url,
-        login: secrets.login,
-        credentialType: secrets.credentialType,
-        updatedAt: secrets.updatedAt,
-      })
-      .from(secrets)
-      .where(eq(secrets.projectId, id))
-      .orderBy(desc(secrets.updatedAt)),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: secrets.id,
+            name: secrets.name,
+            service: secrets.service,
+            url: secrets.url,
+            login: secrets.login,
+            credentialType: secrets.credentialType,
+            updatedAt: secrets.updatedAt,
+          })
+          .from(secrets)
+          .where(eq(secrets.projectId, id))
+          .orderBy(desc(secrets.updatedAt)),
     db
       .select({
         id: activities.id,
@@ -163,6 +176,20 @@ export async function GET(
       .orderBy(desc(activities.createdAt))
       .limit(20),
   ]);
+
+  if (auth.isVmOps) {
+    return NextResponse.json(
+      sanitizeProjectDetailForVmOps({
+        project: {
+          ...project,
+          participants,
+        },
+        tasks: projectTasks,
+        meetings: projectMeetings,
+        activities: projectActivities,
+      })
+    );
+  }
 
   return NextResponse.json({
     project: {
@@ -182,16 +209,52 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("projects:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do projeto inválido");
 
+  const auth = await requireApiAuth("projects:write", {
+    pathname: `/api/projects/${id}`,
+    method: "PATCH",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
+
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
+
+  let changedFields: string[] = [];
+  if (auth.isVmOps) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_OPS_PROJECT_PATCH_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "project",
+        entityId: id,
+        action: "vm_ops_denied",
+        description: `Tentativa bloqueada de alterar campo(s) não autorizado(s) no projeto: ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_ops em projetos: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+    changedFields = fieldCheck.allowedFieldsUsed;
+  } else if (
+    parsedBody.data &&
+    typeof parsedBody.data === "object" &&
+    !Array.isArray(parsedBody.data)
+  ) {
+    changedFields = Object.keys(parsedBody.data as Record<string, unknown>);
+  }
 
   try {
     const [existing] = await db
@@ -267,22 +330,28 @@ export async function PATCH(
     if (d.status && d.status !== existing.status) {
       await logActivity({
         userId: authUser.id,
+        actor: auth.ctx,
         entityType: "project",
         entityId: updated.id,
         action: "project_status_changed",
         description: `Status do projeto "${updated.name}" alterado de ${PROJECT_STATUS_MAP[existing.status].label} para ${PROJECT_STATUS_MAP[updated.status].label}.`,
+        metadata: { changedFields },
       });
     } else {
       await logActivity({
         userId: authUser.id,
+        actor: auth.ctx,
         entityType: "project",
         entityId: updated.id,
         action: "project_updated",
-        description: `Projeto "${updated.name}" atualizado.`,
+        description: `Projeto "${updated.name}" atualizado${changedFields.length ? ` (${changedFields.join(", ")})` : ""}.`,
+        metadata: { changedFields },
       });
     }
 
-    return NextResponse.json({ project: updated });
+    return NextResponse.json({
+      project: auth.isVmOps ? sanitizeProjectForVmOps(updated) : updated,
+    });
   } catch (err) {
     console.error("Erro ao atualizar projeto:", err);
     return NextResponse.json(
@@ -296,13 +365,14 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("projects:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID do projeto inválido");
+
+  const auth = await requireApiAuth("projects:write", {
+    pathname: `/api/projects/${id}`,
+    method: "DELETE",
+  });
+  if (!auth.ok) return auth.response;
   const [deleted] = await db
     .delete(projects)
     .where(eq(projects.id, id))

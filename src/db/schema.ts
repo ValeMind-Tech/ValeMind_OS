@@ -211,6 +211,12 @@ export const routineFrequencyEnum = pgEnum("routine_frequency", [
 export const apiTokenAccessEnum = pgEnum("api_token_access", [
   "read_write",
   "read_only",
+  "vm_ops",
+]);
+
+export const deletionApprovalEntityEnum = pgEnum("deletion_approval_entity", [
+  "task",
+  "meeting",
 ]);
 
 export const users = pgTable("users", {
@@ -508,15 +514,44 @@ export const activities = pgTable(
   {
     id: uuid("id").defaultRandom().primaryKey(),
     userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
+    actorTokenId: uuid("actor_token_id").references(() => apiTokens.id, {
+      onDelete: "set null",
+    }),
     entityType: activityEntityEnum("entity_type").notNull(),
     entityId: uuid("entity_id").notNull(),
     action: text("action").notNull(),
     description: text("description").notNull(),
+    metadata: jsonb("metadata").$type<Record<string, unknown> | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index("activities_entity_idx").on(table.entityType, table.entityId),
     index("activities_created_at_idx").on(table.createdAt),
+    index("activities_actor_token_idx").on(table.actorTokenId),
+  ]
+);
+
+export const deletionApprovals = pgTable(
+  "deletion_approvals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    entityType: deletionApprovalEntityEnum("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    approvedById: uuid("approved_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reason: text("reason"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    consumedByTokenId: uuid("consumed_by_token_id").references(
+      () => apiTokens.id,
+      { onDelete: "set null" }
+    ),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("deletion_approvals_entity_idx").on(table.entityType, table.entityId),
+    index("deletion_approvals_expires_idx").on(table.expiresAt),
   ]
 );
 
@@ -974,3 +1009,6 @@ export type RecurringTaskRoutine = typeof recurringTaskRoutines.$inferSelect;
 export type LeadInteraction = typeof leadInteractions.$inferSelect;
 export type ApiTokenAccess = (typeof apiTokenAccessEnum.enumValues)[number];
 export type ApiToken = typeof apiTokens.$inferSelect;
+export type DeletionApprovalEntity =
+  (typeof deletionApprovalEntityEnum.enumValues)[number];
+export type DeletionApproval = typeof deletionApprovals.$inferSelect;

@@ -8,7 +8,7 @@ import {
   secrets,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { secretInputSchema } from "@/lib/validators";
 import { encryptSecret } from "@/lib/vault";
 import { logActivity } from "@/lib/activity";
@@ -19,10 +19,11 @@ import {
 } from "@/lib/api-utils";
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("vault:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("vault:read", {
+    pathname: "/api/vault",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
@@ -88,10 +89,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("vault:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("vault:write", {
+    pathname: "/api/vault",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

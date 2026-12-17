@@ -2,15 +2,16 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { companySettings } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { companySettingsSchema } from "@/lib/validators";
 import { parseJsonBody } from "@/lib/api-utils";
 
 export async function GET() {
-  const authUser = await requireApiUser("settings:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("settings:read", {
+    pathname: "/api/company",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const [existing] = await db.select().from(companySettings).limit(1);
   return NextResponse.json({
@@ -31,10 +32,12 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const authUser = await requireApiUser("settings:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("settings:write", {
+    pathname: "/api/company",
+    method: "PUT",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

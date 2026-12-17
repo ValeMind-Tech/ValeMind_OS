@@ -11,7 +11,8 @@ import {
   recurringPayments,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import { sanitizeProjectForVmOps } from "@/lib/agent-policy";
 import { projectInputSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
 import { logActivity } from "@/lib/activity";
@@ -24,10 +25,11 @@ import {
 } from "@/lib/api-utils";
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("projects:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("projects:read", {
+    pathname: "/api/projects",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
@@ -109,21 +111,23 @@ export async function GET(request: Request) {
             .from(projectParticipants)
             .innerJoin(users, eq(projectParticipants.userId, users.id))
             .where(inArray(projectParticipants.projectId, projectIds)),
-          db
-            .select({
-              projectId: financialEntries.projectId,
-              receivedAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
-              receivableAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} not in ('pago', 'cancelado') then ${financialEntries.amount} else 0 end), 0)::text`,
-              paidCount: sql<number>`count(*) filter (where ${financialEntries.status} = 'pago')::int`,
-              totalCount: sql<number>`count(*) filter (where ${financialEntries.status} != 'cancelado')::int`,
-              pontualReceived: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
-              pontualTotal: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado' then ${financialEntries.amount} else 0 end), 0)::text`,
-              pontualPaidCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago')::int`,
-              pontualCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado')::int`,
-            })
-            .from(financialEntries)
-            .where(inArray(financialEntries.projectId, projectIds))
-            .groupBy(financialEntries.projectId),
+          auth.isVmOps
+            ? Promise.resolve([])
+            : db
+                .select({
+                  projectId: financialEntries.projectId,
+                  receivedAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
+                  receivableAmount: sql<string>`coalesce(sum(case when ${financialEntries.status} not in ('pago', 'cancelado') then ${financialEntries.amount} else 0 end), 0)::text`,
+                  paidCount: sql<number>`count(*) filter (where ${financialEntries.status} = 'pago')::int`,
+                  totalCount: sql<number>`count(*) filter (where ${financialEntries.status} != 'cancelado')::int`,
+                  pontualReceived: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago' then ${financialEntries.amount} else 0 end), 0)::text`,
+                  pontualTotal: sql<string>`coalesce(sum(case when ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado' then ${financialEntries.amount} else 0 end), 0)::text`,
+                  pontualPaidCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} = 'pago')::int`,
+                  pontualCount: sql<number>`count(*) filter (where ${financialEntries.entryType} = 'pontual' and ${financialEntries.status} != 'cancelado')::int`,
+                })
+                .from(financialEntries)
+                .where(inArray(financialEntries.projectId, projectIds))
+                .groupBy(financialEntries.projectId),
         ])
       : [[], []];
 
@@ -167,14 +171,27 @@ export async function GET(request: Request) {
     },
   }));
 
+  if (auth.isVmOps) {
+    return NextResponse.json({
+      projects: rows.map((r) =>
+        sanitizeProjectForVmOps({
+          ...r,
+          participants: partMap.get(r.id) ?? [],
+        })
+      ),
+    });
+  }
+
   return NextResponse.json({ projects: enriched });
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("projects:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("projects:write", {
+    pathname: "/api/projects",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

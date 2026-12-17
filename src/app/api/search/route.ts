@@ -11,13 +11,15 @@ import {
   secrets,
   tasks,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import { sanitizeSearchForVmOps } from "@/lib/agent-policy";
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser();
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth(undefined, {
+    pathname: "/api/search",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const q = (searchParams.get("q") ?? "").trim();
@@ -47,34 +49,38 @@ export async function GET(request: Request) {
     secretRows,
     contactRows,
   ] = await Promise.all([
-    db
-      .select({
-        id: leads.id,
-        company: leads.company,
-        contactName: leads.contactName,
-        stage: leads.stage,
-      })
-      .from(leads)
-      .where(
-        or(
-          ilike(leads.company, pattern),
-          ilike(leads.contactName, pattern),
-          ilike(leads.email, pattern),
-          ilike(leads.source, pattern)
-        )
-      )
-      .orderBy(desc(leads.updatedAt))
-      .limit(5),
-    db
-      .select({
-        id: proposals.id,
-        title: proposals.title,
-        status: proposals.status,
-      })
-      .from(proposals)
-      .where(or(ilike(proposals.title, pattern), ilike(proposals.scope, pattern)))
-      .orderBy(desc(proposals.updatedAt))
-      .limit(5),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: leads.id,
+            company: leads.company,
+            contactName: leads.contactName,
+            stage: leads.stage,
+          })
+          .from(leads)
+          .where(
+            or(
+              ilike(leads.company, pattern),
+              ilike(leads.contactName, pattern),
+              ilike(leads.email, pattern),
+              ilike(leads.source, pattern)
+            )
+          )
+          .orderBy(desc(leads.updatedAt))
+          .limit(5),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: proposals.id,
+            title: proposals.title,
+            status: proposals.status,
+          })
+          .from(proposals)
+          .where(or(ilike(proposals.title, pattern), ilike(proposals.scope, pattern)))
+          .orderBy(desc(proposals.updatedAt))
+          .limit(5),
     db
       .select({
         id: clients.id,
@@ -155,46 +161,61 @@ export async function GET(request: Request) {
       .orderBy(desc(meetings.meetingDate))
       .limit(5),
     // PRD seção 11 & 12: busca credenciais SOMENTE pelo nome, serviço, projeto ou empresa do cliente (NUNCA pelo segredo)
-    db
-      .select({
-        id: secrets.id,
-        name: secrets.name,
-        service: secrets.service,
-        projectId: secrets.projectId,
-        projectName: projects.name,
-      })
-      .from(secrets)
-      .leftJoin(projects, eq(secrets.projectId, projects.id))
-      .leftJoin(clients, eq(projects.clientId, clients.id))
-      .where(
-        or(
-          ilike(secrets.name, pattern),
-          ilike(secrets.service, pattern),
-          ilike(projects.name, pattern),
-          ilike(clients.company, pattern)
-        )
-      )
-      .orderBy(desc(secrets.updatedAt))
-      .limit(5),
-    db
-      .select({
-        id: contacts.id,
-        name: contacts.name,
-        role: contacts.role,
-        clientId: contacts.clientId,
-        clientCompany: clients.company,
-      })
-      .from(contacts)
-      .innerJoin(clients, eq(contacts.clientId, clients.id))
-      .where(
-        or(
-          ilike(contacts.name, pattern),
-          ilike(contacts.email, pattern),
-          ilike(contacts.phone, pattern)
-        )
-      )
-      .limit(5),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: secrets.id,
+            name: secrets.name,
+            service: secrets.service,
+            projectId: secrets.projectId,
+            projectName: projects.name,
+          })
+          .from(secrets)
+          .leftJoin(projects, eq(secrets.projectId, projects.id))
+          .leftJoin(clients, eq(projects.clientId, clients.id))
+          .where(
+            or(
+              ilike(secrets.name, pattern),
+              ilike(secrets.service, pattern),
+              ilike(projects.name, pattern),
+              ilike(clients.company, pattern)
+            )
+          )
+          .orderBy(desc(secrets.updatedAt))
+          .limit(5),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: contacts.id,
+            name: contacts.name,
+            role: contacts.role,
+            clientId: contacts.clientId,
+            clientCompany: clients.company,
+          })
+          .from(contacts)
+          .innerJoin(clients, eq(contacts.clientId, clients.id))
+          .where(
+            or(
+              ilike(contacts.name, pattern),
+              ilike(contacts.email, pattern),
+              ilike(contacts.phone, pattern)
+            )
+          )
+          .limit(5),
   ]);
+
+  if (auth.isVmOps) {
+    return NextResponse.json(
+      sanitizeSearchForVmOps({
+        clients: clientRows,
+        projects: projectRows,
+        tasks: taskRows,
+        meetings: meetingRows,
+      })
+    );
+  }
 
   return NextResponse.json({
     leads: leadRows,

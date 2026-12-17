@@ -8,7 +8,7 @@ import {
   projects,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { contractDocumentSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
 import { logActivity } from "@/lib/activity";
@@ -30,10 +30,11 @@ async function generateContractNumber(): Promise<string> {
 }
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("financial:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("financial:read", {
+    pathname: "/api/contracts",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
@@ -105,10 +106,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("financial:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("financial:write", {
+    pathname: "/api/contracts",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

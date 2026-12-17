@@ -9,7 +9,7 @@ import {
   strategicPortfolio,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { leadInputSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
 import { logActivity } from "@/lib/activity";
@@ -27,10 +27,11 @@ function parseDateOrNull(val: string | null | undefined): Date | null {
 }
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("leads:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("leads:read", {
+    pathname: "/api/leads",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(request.url);
   const search = (searchParams.get("search") ?? "").trim();
@@ -129,10 +130,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("leads:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("leads:write", {
+    pathname: "/api/leads",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

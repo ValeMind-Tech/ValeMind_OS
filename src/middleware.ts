@@ -1,4 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  INTERNAL_METHOD_HEADER,
+  INTERNAL_PATH_HEADER,
+} from "@/lib/agent-policy";
 
 const SESSION_COOKIE_NAME = "valemind_session";
 
@@ -42,7 +46,16 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  // Sobrescreve sempre headers internos confiáveis para validação server-side de rota/método
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set(INTERNAL_PATH_HEADER, pathname);
+  requestHeaders.set(INTERNAL_METHOD_HEADER, request.method.toUpperCase());
+
+  return NextResponse.next({
+    request: {
+      headers: requestHeaders,
+    },
+  });
 }
 
 export const config = {

@@ -5,7 +5,7 @@ import { sessions, users } from "@/db/schema";
 import {
   createSession,
   invalidateUserSessionsCache,
-  requireApiUser,
+  requireApiAuth,
 } from "@/lib/auth";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { changePasswordSchema } from "@/lib/validators";
@@ -13,10 +13,18 @@ import { parseJsonBody } from "@/lib/api-utils";
 import { logActivity } from "@/lib/activity";
 
 export async function PATCH(request: Request) {
-  const authUser = await requireApiUser("settings:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  const auth = await requireApiAuth("settings:read", {
+    pathname: "/api/auth/password",
+    method: "PATCH",
+  });
+  if (!auth.ok) return auth.response;
+  if (auth.ctx.authMethod === "api_token") {
+    return NextResponse.json(
+      { error: "Alteração de senha requer sessão web autenticada.", code: "FORBIDDEN" },
+      { status: 403 }
+    );
   }
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;

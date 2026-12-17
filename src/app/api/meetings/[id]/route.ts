@@ -2,9 +2,19 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { clients, leads, meetings, projects, users } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
 import { meetingPatchSchema } from "@/lib/validators";
 import { sanitizeRichHtml } from "@/lib/sanitize-html";
+import { logActivity } from "@/lib/activity";
+import {
+  sanitizeMeetingForVmOps,
+  validateVmOpsWriteFields,
+  VM_OPS_MEETING_WRITE_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
+import {
+  consumeDeletionApproval,
+  findActiveDeletionApproval,
+} from "@/lib/deletion-approvals";
 import {
   invalidIdResponse,
   isValidUuid,
@@ -54,13 +64,14 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("meetings:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID da reunião inválido");
+
+  const auth = await requireApiAuth("meetings:read", {
+    pathname: `/api/meetings/${id}`,
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
 
   const meeting = await loadMeetingById(id);
   if (!meeting) {
@@ -70,23 +81,61 @@ export async function GET(
     );
   }
 
-  return NextResponse.json({ meeting });
+  return NextResponse.json({
+    meeting: auth.isVmOps ? sanitizeMeetingForVmOps(meeting) : meeting,
+  });
 }
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("meetings:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID da reunião inválido");
 
+  const auth = await requireApiAuth("meetings:write", {
+    pathname: `/api/meetings/${id}`,
+    method: "PATCH",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
+
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
+
+  let changedFields: string[] = [];
+  if (auth.isVmOps) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_OPS_MEETING_WRITE_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "meeting",
+        entityId: id,
+        action: "vm_ops_denied",
+        description: `Tentativa bloqueada de atualizar reunião com campo(s) não autorizado(s): ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_ops em reuniões: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+    changedFields = fieldCheck.allowedFieldsUsed;
+  } else if (
+    parsedBody.data &&
+    typeof parsedBody.data === "object" &&
+    !Array.isArray(parsedBody.data)
+  ) {
+    changedFields = Object.keys(parsedBody.data as Record<string, unknown>);
+  }
 
   try {
     const parsed = meetingPatchSchema.safeParse(parsedBody.data);
@@ -158,7 +207,23 @@ export async function PATCH(
     }
 
     const enriched = await loadMeetingById(id);
-    return NextResponse.json({ meeting: enriched });
+
+    await logActivity({
+      userId: authUser.id,
+      actor: auth.ctx,
+      entityType: enriched?.projectId ? "project" : "meeting",
+      entityId: enriched?.projectId ?? id,
+      action: "meeting_updated",
+      description: `Ata de reunião "${enriched?.title ?? id}" atualizada${changedFields.length ? ` (${changedFields.join(", ")})` : ""}.`,
+      metadata: { meetingId: id, changedFields },
+    });
+
+    return NextResponse.json({
+      meeting:
+        enriched && auth.isVmOps
+          ? sanitizeMeetingForVmOps(enriched)
+          : enriched,
+    });
   } catch (err) {
     console.error("Erro ao atualizar reunião:", err);
     return NextResponse.json(
@@ -172,17 +237,55 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const authUser = await requireApiUser("meetings:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
-
   const { id } = await context.params;
   if (!isValidUuid(id)) return invalidIdResponse("ID da reunião inválido");
+
+  const auth = await requireApiAuth("meetings:write", {
+    pathname: `/api/meetings/${id}`,
+    method: "DELETE",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
+
+  let approvalId: string | null = null;
+  let approvedById: string | null = null;
+  let approvalReason: string | null = null;
+
+  if (auth.isVmOps) {
+    const approval = await findActiveDeletionApproval("meeting", id);
+    if (!approval) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "meeting",
+        entityId: id,
+        action: "vm_ops_denied",
+        description:
+          "Tentativa bloqueada de excluir reunião sem aprovação prévia explícita.",
+        metadata: { method: "DELETE", pathname: `/api/meetings/${id}` },
+      });
+      return NextResponse.json(
+        {
+          error:
+            "Exclusão de reunião bloqueada para o perfil vm_ops sem aprovação prévia explícita.",
+          code: "DELETION_NOT_APPROVED",
+        },
+        { status: 403 }
+      );
+    }
+    approvalId = approval.id;
+    approvedById = approval.approvedById;
+    approvalReason = approval.reason;
+  }
+
   const [deleted] = await db
     .delete(meetings)
     .where(eq(meetings.id, id))
-    .returning({ id: meetings.id });
+    .returning({
+      id: meetings.id,
+      title: meetings.title,
+      projectId: meetings.projectId,
+    });
 
   if (!deleted) {
     return NextResponse.json(
@@ -190,6 +293,26 @@ export async function DELETE(
       { status: 404 }
     );
   }
+
+  if (approvalId) {
+    await consumeDeletionApproval({
+      approvalId,
+      tokenId: auth.ctx.token?.id ?? null,
+    });
+  }
+
+  await logActivity({
+    userId: authUser.id,
+    actor: auth.ctx,
+    entityType: deleted.projectId ? "project" : "meeting",
+    entityId: deleted.projectId ?? deleted.id,
+    action: "meeting_deleted",
+    description: `Ata de reunião "${deleted.title}" excluída${approvalId ? " mediante aprovação prévia" : ""}.`,
+    metadata: {
+      meetingId: deleted.id,
+      ...(approvalId ? { approvalId, approvedById, approvalReason } : {}),
+    },
+  });
 
   return NextResponse.json({ ok: true });
 }

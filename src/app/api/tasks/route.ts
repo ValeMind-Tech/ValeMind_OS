@@ -11,7 +11,11 @@ import {
   taskStatusEnum,
   users,
 } from "@/db/schema";
-import { requireApiUser } from "@/lib/auth";
+import { requireApiAuth } from "@/lib/auth";
+import {
+  validateVmOpsWriteFields,
+  VM_OPS_TASK_WRITE_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
 import { taskInputSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import { TASK_STATUS_MAP } from "@/lib/constants";
@@ -30,10 +34,12 @@ function formatLocalDate(date: Date): string {
 }
 
 export async function GET(request: Request) {
-  const authUser = await requireApiUser("tasks:read");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("tasks:read", {
+    pathname: "/api/tasks",
+    method: "GET",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   await syncRecurringTaskRoutines();
 
@@ -167,13 +173,41 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const authUser = await requireApiUser("tasks:write");
-  if (!authUser) {
-    return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
-  }
+  const auth = await requireApiAuth("tasks:write", {
+    pathname: "/api/tasks",
+    method: "POST",
+  });
+  if (!auth.ok) return auth.response;
+  const authUser = auth.user;
 
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
+
+  if (auth.isVmOps) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_OPS_TASK_WRITE_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "task",
+        entityId: auth.ctx.token?.id ?? authUser.id,
+        action: "vm_ops_denied",
+        description: `Tentativa bloqueada de criar tarefa com campo(s) não autorizado(s): ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_ops em tarefas: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+  }
 
   try {
     const parsed = taskInputSchema.safeParse(parsedBody.data);
@@ -217,10 +251,16 @@ export async function POST(request: Request) {
 
     await logActivity({
       userId: authUser.id,
+      actor: auth.ctx,
       entityType: created.projectId ? "project" : "task",
       entityId: created.projectId ?? created.id,
       action: "task_created",
       description: `Tarefa "${created.title}" criada (${TASK_STATUS_MAP[created.status].label}).`,
+      metadata: {
+        taskId: created.id,
+        projectId: created.projectId,
+        assigneeId: created.assigneeId,
+      },
     });
 
     return NextResponse.json({ task: created }, { status: 201 });
