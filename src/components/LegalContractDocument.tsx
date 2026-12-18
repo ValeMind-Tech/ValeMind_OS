@@ -49,7 +49,20 @@ type DocBlock =
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "p"; text: string };
 
-function renderInline(text: string): React.ReactNode[] {
+function normalizeCurrencySpaces(text: string): string {
+  // Evita quebra de linha entre "R$" e o valor numérico em tabelas e parágrafos
+  return text.replace(/R\$\s+(?=\d)/g, "R$\u00A0");
+}
+
+function isCompactNumericCell(cell: string): boolean {
+  const clean = cell.replace(/\*\*/g, "").trim();
+  return /^(R\$\s*[\d.,]+(?:\s*\/\s*mês)?|\d+(?:[.,]\d+)?%|\d{2}\/\d{2}\/\d{4}|E\d+)$/i.test(
+    clean
+  );
+}
+
+function renderInline(rawText: string): React.ReactNode[] {
+  const text = normalizeCurrencySpaces(rawText);
   const parts: React.ReactNode[] = [];
   const regex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
   let lastIndex = 0;
@@ -264,6 +277,170 @@ export function LegalContractDocument({
           ? "ANEXO CONTRATUAL"
           : "INSTRUMENTO PARTICULAR DE CONTRATO";
 
+  // Identifica se os blocos finais do texto já formam o fechamento/assinaturas
+  // para mantê-los integralmente juntos na mesma página do PDF.
+  let signatureStartIdx = -1;
+  if (hasExplicitSignatureBlock) {
+    const firstSigIdx = blocks.findIndex(
+      (b, idx) =>
+        idx >= Math.max(0, blocks.length - 8) &&
+        b.type === "p" &&
+        /(\*\*CONTRATANTE:\*\*|\*\*CONTRATADA:\*\*|CONTRATANTE:\s*_|CONTRATADA:\s*_)/i.test(
+          b.text
+        )
+    );
+    if (firstSigIdx !== -1) {
+      signatureStartIdx = firstSigIdx;
+      // Inclui a linha imediatamente anterior de local/data e eventual <hr> de fechamento
+      if (signatureStartIdx > 0 && blocks[signatureStartIdx - 1]?.type === "p") {
+        const prevText = (blocks[signatureStartIdx - 1] as { type: "p"; text: string }).text;
+        if (
+          /(data da|assinatura|,\s*\d{1,2}\s+de\s+|\[A PREENCHER:\s*local\]|E,\s*por estarem)/i.test(
+            prevText
+          )
+        ) {
+          signatureStartIdx -= 1;
+        }
+      }
+      if (signatureStartIdx > 0 && blocks[signatureStartIdx - 1]?.type === "hr") {
+        signatureStartIdx -= 1;
+      }
+    }
+  }
+
+  const mainBlocks =
+    signatureStartIdx >= 0 ? blocks.slice(0, signatureStartIdx) : blocks;
+  const trailingSignatureBlocks =
+    signatureStartIdx >= 0 ? blocks.slice(signatureStartIdx) : [];
+
+  function renderBlock(block: DocBlock, idx: number) {
+    if (block.type === "h1") {
+      return (
+        <h1
+          key={idx}
+          className="legal-doc-heading mb-6 text-center text-[13pt] font-bold uppercase leading-snug tracking-wide text-black"
+        >
+          {renderInline(block.text)}
+        </h1>
+      );
+    }
+
+    if (block.type === "h2") {
+      return (
+        <h2
+          key={idx}
+          className="legal-doc-clause mb-2.5 mt-6 border-b border-neutral-400 pb-1 text-[10.75pt] font-bold uppercase tracking-[0.02em] text-black"
+        >
+          {renderInline(block.text)}
+        </h2>
+      );
+    }
+
+    if (block.type === "h3") {
+      return (
+        <h3
+          key={idx}
+          className="legal-doc-heading mb-2 mt-4 text-[10.5pt] font-bold text-black"
+        >
+          {renderInline(block.text)}
+        </h3>
+      );
+    }
+
+    if (block.type === "hr") {
+      return <hr key={idx} className="my-5 border-t border-black" />;
+    }
+
+    if (block.type === "quote") {
+      return (
+        <blockquote
+          key={idx}
+          className="my-3 border-l-2 border-black pl-3.5 text-[10pt] text-black"
+        >
+          {block.lines.map((line, li) => (
+            <p key={li} className="mb-1 last:mb-0">
+              {renderInline(line)}
+            </p>
+          ))}
+        </blockquote>
+      );
+    }
+
+    if (block.type === "ul") {
+      return (
+        <ul
+          key={idx}
+          className="mb-3 list-disc space-y-1 pl-6 text-black"
+        >
+          {block.items.map((item, ii) => (
+            <li key={ii} className="text-justify">
+              {renderInline(item)}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+
+    if (block.type === "ol") {
+      return (
+        <ol
+          key={idx}
+          className="mb-3 list-decimal space-y-1 pl-6 text-black"
+        >
+          {block.items.map((item, ii) => (
+            <li key={ii} className="text-justify">
+              {renderInline(item)}
+            </li>
+          ))}
+        </ol>
+      );
+    }
+
+    if (block.type === "table") {
+      const compactCols = block.headers.map(
+        (h, ci) =>
+          /^(valor|preço|percentual|item|código|data|vencimento)/i.test(h.trim()) ||
+          block.rows.every((row) => isCompactNumericCell(row[ci] ?? ""))
+      );
+      return (
+        <table key={idx} className="legal-doc-table">
+          <thead>
+            <tr>
+              {block.headers.map((h, hi) => (
+                <th
+                  key={hi}
+                  className={compactCols[hi] ? "legal-doc-nowrap" : undefined}
+                >
+                  {renderInline(h)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, ri) => (
+              <tr key={ri}>
+                {row.map((cell, ci) => (
+                  <td
+                    key={ci}
+                    className={
+                      compactCols[ci] || isCompactNumericCell(cell)
+                        ? "legal-doc-nowrap tabular-nums"
+                        : undefined
+                    }
+                  >
+                    {renderInline(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    }
+
+    return <p key={idx}>{renderInline(block.text)}</p>;
+  }
+
   return (
     <article className="legal-doc-sheet mx-auto w-full max-w-[210mm] border border-neutral-300 bg-white px-[16mm] py-[18mm] text-black shadow-sm sm:px-[22mm] sm:py-[22mm]">
       {/* Cabeçalho jurídico sóbrio monocromático */}
@@ -296,181 +473,80 @@ export function LegalContractDocument({
         </h1>
       ) : null}
 
-      {/* Corpo do documento */}
-      <div>
-        {blocks.map((block, idx) => {
-          if (block.type === "h1") {
-            return (
-              <h1
-                key={idx}
-                className="legal-doc-heading mb-6 text-center text-[13pt] font-bold uppercase leading-snug tracking-wide text-black"
-              >
-                {renderInline(block.text)}
-              </h1>
-            );
-          }
+      {/* Corpo principal do documento */}
+      <div>{mainBlocks.map((block, idx) => renderBlock(block, idx))}</div>
 
-          if (block.type === "h2") {
-            return (
-              <h2
-                key={idx}
-                className="legal-doc-clause mb-2.5 mt-6 border-b border-neutral-400 pb-1 text-[10.75pt] font-bold uppercase tracking-[0.02em] text-black"
-              >
-                {renderInline(block.text)}
-              </h2>
-            );
-          }
+      {/* Bloco de assinaturas + rodapé mantidos juntos na mesma página */}
+      <div className="legal-doc-signatures">
+        {trailingSignatureBlocks.length > 0 ? (
+          <section className="mt-6">
+            {trailingSignatureBlocks.map((block, idx) =>
+              renderBlock(block, mainBlocks.length + idx)
+            )}
+          </section>
+        ) : !hasExplicitSignatureBlock ? (
+          <section className="mt-10 pt-6">
+            <div className="grid grid-cols-1 gap-10 sm:grid-cols-2">
+              <div>
+                <div className="mb-2 border-b border-black pt-8" />
+                <p className="mb-0 text-[9.5pt] font-bold uppercase text-black">
+                  CONTRATADA: {contratadaName}
+                </p>
+                <p className="mb-0 text-[9pt] text-black">
+                  CNPJ: {contratadaCnpj}
+                </p>
+                <p className="mb-0 text-[9pt] text-black">
+                  Representante: {contratadaRep} ({contratadaRole})
+                  {contratadaCpf ? ` · CPF: ${contratadaCpf}` : ""}
+                </p>
+              </div>
 
-          if (block.type === "h3") {
-            return (
-              <h3
-                key={idx}
-                className="legal-doc-heading mb-2 mt-4 text-[10.5pt] font-bold text-black"
-              >
-                {renderInline(block.text)}
-              </h3>
-            );
-          }
-
-          if (block.type === "hr") {
-            return <hr key={idx} className="my-5 border-t border-black" />;
-          }
-
-          if (block.type === "quote") {
-            return (
-              <blockquote
-                key={idx}
-                className="my-3 border-l-2 border-black pl-3.5 text-[10pt] text-black"
-              >
-                {block.lines.map((line, li) => (
-                  <p key={li} className="mb-1 last:mb-0">
-                    {renderInline(line)}
-                  </p>
-                ))}
-              </blockquote>
-            );
-          }
-
-          if (block.type === "ul") {
-            return (
-              <ul
-                key={idx}
-                className="mb-3 list-disc space-y-1 pl-6 text-black"
-              >
-                {block.items.map((item, ii) => (
-                  <li key={ii} className="text-justify">
-                    {renderInline(item)}
-                  </li>
-                ))}
-              </ul>
-            );
-          }
-
-          if (block.type === "ol") {
-            return (
-              <ol
-                key={idx}
-                className="mb-3 list-decimal space-y-1 pl-6 text-black"
-              >
-                {block.items.map((item, ii) => (
-                  <li key={ii} className="text-justify">
-                    {renderInline(item)}
-                  </li>
-                ))}
-              </ol>
-            );
-          }
-
-          if (block.type === "table") {
-            return (
-              <table key={idx} className="legal-doc-table">
-                <thead>
-                  <tr>
-                    {block.headers.map((h, hi) => (
-                      <th key={hi}>{renderInline(h)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, ri) => (
-                    <tr key={ri}>
-                      {row.map((cell, ci) => (
-                        <td key={ci}>{renderInline(cell)}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            );
-          }
-
-          return <p key={idx}>{renderInline(block.text)}</p>;
-        })}
-      </div>
-
-      {/* Bloco formal de assinaturas (adicionado automaticamente se o texto ainda não o contiver) */}
-      {!hasExplicitSignatureBlock ? (
-        <section className="legal-doc-signatures mt-10 pt-6">
-          <div className="grid grid-cols-1 gap-10 sm:grid-cols-2">
-            <div>
-              <div className="mb-2 border-b border-black pt-8" />
-              <p className="mb-0 text-[9.5pt] font-bold uppercase text-black">
-                CONTRATADA: {contratadaName}
-              </p>
-              <p className="mb-0 text-[9pt] text-black">
-                CNPJ: {contratadaCnpj}
-              </p>
-              <p className="mb-0 text-[9pt] text-black">
-                Representante: {contratadaRep} ({contratadaRole})
-                {contratadaCpf ? ` · CPF: ${contratadaCpf}` : ""}
-              </p>
+              <div>
+                <div className="mb-2 border-b border-black pt-8" />
+                <p className="mb-0 text-[9.5pt] font-bold uppercase text-black">
+                  CONTRATANTE: {contratanteName}
+                </p>
+                <p className="mb-0 text-[9pt] text-black">
+                  {contratanteDocLabel}: {contratanteDoc}
+                </p>
+                <p className="mb-0 text-[9pt] text-black">
+                  {isPf
+                    ? `Signatário(a): ${contratanteRep}`
+                    : `Representante: ${contratanteRep} (${contratanteRole})${contratanteCpf ? ` · CPF: ${contratanteCpf}` : ""}`}
+                </p>
+              </div>
             </div>
 
-            <div>
-              <div className="mb-2 border-b border-black pt-8" />
-              <p className="mb-0 text-[9.5pt] font-bold uppercase text-black">
-                CONTRATANTE: {contratanteName}
-              </p>
-              <p className="mb-0 text-[9pt] text-black">
-                {contratanteDocLabel}: {contratanteDoc}
-              </p>
-              <p className="mb-0 text-[9pt] text-black">
-                {isPf
-                  ? `Signatário(a): ${contratanteRep}`
-                  : `Representante: ${contratanteRep} (${contratanteRole})${contratanteCpf ? ` · CPF: ${contratanteCpf}` : ""}`}
-              </p>
+            <div className="mt-8 grid grid-cols-1 gap-10 sm:grid-cols-2">
+              <div>
+                <div className="mb-1.5 border-b border-neutral-700 pt-6" />
+                <p className="mb-0 text-[8.5pt] text-black">
+                  Testemunha 1 — Nome e CPF:
+                </p>
+              </div>
+              <div>
+                <div className="mb-1.5 border-b border-neutral-700 pt-6" />
+                <p className="mb-0 text-[8.5pt] text-black">
+                  Testemunha 2 — Nome e CPF:
+                </p>
+              </div>
             </div>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 gap-10 sm:grid-cols-2">
-            <div>
-              <div className="mb-1.5 border-b border-neutral-700 pt-6" />
-              <p className="mb-0 text-[8.5pt] text-black">
-                Testemunha 1 — Nome e CPF:
-              </p>
-            </div>
-            <div>
-              <div className="mb-1.5 border-b border-neutral-700 pt-6" />
-              <p className="mb-0 text-[8.5pt] text-black">
-                Testemunha 2 — Nome e CPF:
-              </p>
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      {/* Rodapé sóbrio de integridade (impresso no fim do documento) */}
-      <footer className="mt-10 border-t border-neutral-400 pt-2.5 text-[8pt] text-neutral-700 flex flex-wrap items-center justify-between gap-2">
-        <span>
-          {contractNumber} · Versão {versionNumber} · {contratadaName} /{" "}
-          {contratanteName}
-        </span>
-        {contentHash ? (
-          <span className="font-mono">
-            SHA-256: {contentHash.slice(0, 16)}
-          </span>
+          </section>
         ) : null}
-      </footer>
+
+        {/* Rodapé sóbrio de integridade (impresso junto ao fechamento) */}
+        <footer className="mt-10 border-t border-neutral-400 pt-2.5 text-[8pt] text-neutral-700 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {contractNumber} · Versão {versionNumber} · {contratadaName} /{" "}
+            {contratanteName}
+          </span>
+          {contentHash ? (
+            <span className="font-mono">
+              SHA-256: {contentHash.slice(0, 16)}
+            </span>
+          ) : null}
+        </footer>
+      </div>
     </article>
   );
 }

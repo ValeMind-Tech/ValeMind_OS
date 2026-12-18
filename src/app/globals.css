@@ -155,6 +155,10 @@ body {
   print-color-adjust: exact;
 }
 
+.legal-doc-nowrap {
+  white-space: nowrap;
+}
+
 /* Editor de Ata de Reunião (Tiptap) */
 .meeting-doc-editor .ProseMirror {
   outline: none;

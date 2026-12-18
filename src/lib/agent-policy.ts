@@ -225,6 +225,12 @@ export const VM_PMO_ROUTE_ALLOWLIST: readonly VmOpsRouteRule[] = [
     description: "Registrar nova versão de minuta contratual não assinada",
   },
   {
+    id: "contracts_attachment_get",
+    method: "GET",
+    pattern: new RegExp(`^/api/contracts/${UUID_SEGMENT}/attachments/[^/]+$`, "i"),
+    description: "Consultar ou baixar anexo vinculado a um contrato",
+  },
+  {
     id: "proposals_list",
     method: "GET",
     pattern: /^\/api\/proposals$/,

@@ -8,7 +8,9 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Download,
   ExternalLink,
+  Eye,
   FilePlus2,
   History,
   Link2,
@@ -36,6 +38,7 @@ import type {
 import type { ContractDiagnosticsResult } from "@/lib/contract-diagnostics";
 import { ensureExternalUrl, formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { LegalContractDocument } from "@/components/LegalContractDocument";
+import { Modal } from "@/components/Modal";
 
 interface ContractVersionItem {
   id: string;
@@ -125,6 +128,23 @@ export default function ContratoDetalhePage() {
   // Version preview
   const [selectedVersionNum, setSelectedVersionNum] = useState<number | null>(null);
   const [showSnapshot, setShowSnapshot] = useState(false);
+  const [viewingAttachment, setViewingAttachment] =
+    useState<ContractAttachment | null>(null);
+  const [printAttachment, setPrintAttachment] =
+    useState<ContractAttachment | null>(null);
+
+  useEffect(() => {
+    if (!printAttachment) return;
+    const onAfterPrint = () => setPrintAttachment(null);
+    window.addEventListener("afterprint", onAfterPrint);
+    const timer = setTimeout(() => {
+      window.print();
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("afterprint", onAfterPrint);
+    };
+  }, [printAttachment]);
 
   // Editor state
   const [editing, setEditing] = useState(false);
@@ -729,42 +749,104 @@ export default function ContratoDetalhePage() {
               </a>
             ) : null}
 
-            {/* Lista de anexos */}
-            {(contract.attachments ?? []).length > 0 ? (
-              <div className="divide-y divide-slate-100 border-t border-slate-100 pt-2 text-xs">
-                {contract.attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    className="flex items-center justify-between gap-2 py-2"
-                  >
-                    <div className="min-w-0">
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">
-                        {att.kind}
-                      </span>{" "}
-                      <a
-                        href={ensureExternalUrl(att.url)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-semibold text-slate-900 hover:text-teal-700 hover:underline"
+            {/* Lista de anexos do contrato (acessíveis e exportáveis — exclui auditorias privadas) */}
+            {(() => {
+              const clientAttachments = (contract.attachments ?? []).filter(
+                (att) => att.kind !== "auditoria" && !att.isPrivate
+              );
+              return clientAttachments.length > 0 ? (
+                <div className="divide-y divide-slate-100 border-t border-slate-100 pt-2 text-xs">
+                  {clientAttachments.map((att) => {
+                    const hasHttpLink = /^https?:\/\//i.test(att.url || "");
+                    const hasStoredContent = Boolean(att.content);
+                    return (
+                      <div
+                        key={att.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                       >
-                        {att.label}
-                      </a>
-                      {att.notes ? (
-                        <p className="text-[11px] text-slate-500">{att.notes}</p>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveAttachment(att.id)}
-                      className="rounded p-1 text-slate-400 hover:text-rose-600"
-                      title="Remover anexo"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">
+                              {att.kind}
+                            </span>
+                            <span className="font-semibold text-slate-900">
+                              {att.label}
+                            </span>
+                            {att.versionRef ? (
+                              <span className="text-[10px] text-slate-400">
+                                ({att.versionRef})
+                              </span>
+                            ) : null}
+                          </div>
+                          {att.notes ? (
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {att.notes}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {hasStoredContent ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setViewingAttachment(att)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                                title="Visualizar anexo no painel"
+                              >
+                                <Eye className="h-3 w-3" />
+                                Ver
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPrintAttachment(att)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                                title="Exportar anexo em PDF A4"
+                              >
+                                <Printer className="h-3 w-3" />
+                                PDF
+                              </button>
+                              <a
+                                href={`/api/contracts/${contract.id}/attachments/${att.id}?download=1`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-teal-700 hover:bg-teal-50"
+                                title="Baixar arquivo .md"
+                              >
+                                <Download className="h-3 w-3" />
+                                .md
+                              </a>
+                            </>
+                          ) : hasHttpLink ? (
+                            <a
+                              href={ensureExternalUrl(att.url)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-teal-700 hover:bg-teal-50"
+                            >
+                              Abrir <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ) : (
+                            <span
+                              className="rounded bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800"
+                              title={att.url}
+                            >
+                              Referência local
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAttachment(att.id)}
+                            className="rounded p-1 text-slate-400 hover:text-rose-600"
+                            title="Remover anexo"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null;
+            })()}
 
             {/* Adicionar anexo */}
             <form
@@ -836,6 +918,67 @@ export default function ContratoDetalhePage() {
               placeholder="Registre aqui parecer interno, pendências jurídicas ou conferência do PMO..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs leading-relaxed focus:bg-white focus:outline-none"
             />
+
+            {/* Documentos de auditoria / checklists internos (privados, nunca exportados ao cliente) */}
+            {(() => {
+              const privateAttachments = (contract.attachments ?? []).filter(
+                (att) => att.kind === "auditoria" || att.isPrivate
+              );
+              return privateAttachments.length > 0 ? (
+                <div className="border-t border-slate-100 pt-2.5 text-xs">
+                  <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+                    <Lock className="h-3 w-3" />
+                    Checklists &amp; auditorias privadas ({privateAttachments.length})
+                  </p>
+                  <div className="divide-y divide-slate-100">
+                    {privateAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                            Privado · Interno
+                          </span>{" "}
+                          <span className="font-medium text-slate-900">
+                            {att.label}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {att.content ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setViewingAttachment(att)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Eye className="h-3 w-3" />
+                                Ver interno
+                              </button>
+                              <a
+                                href={`/api/contracts/${contract.id}/attachments/${att.id}?download=1`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Download className="h-3 w-3" />
+                                .md
+                              </a>
+                            </>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAttachment(att.id)}
+                            className="rounded p-1 text-slate-400 hover:text-rose-600"
+                            title="Remover registro interno"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null;
+            })()}
 
             {childDocs.length > 0 ? (
               <div className="border-t border-slate-100 pt-2.5">
@@ -936,20 +1079,136 @@ export default function ContratoDetalhePage() {
       ) : null}
 
       {/* Visualização e Exportação PDF em Padrão Jurídico Sóbrio A4 */}
-      <LegalContractDocument
-        contractNumber={contract.contractNumber}
-        title={contract.title}
-        documentKind={contract.documentKind}
-        versionNumber={activeVersion?.versionNumber ?? contract.currentVersion}
-        versionLabel={activeVersion?.label}
-        status={contract.status}
-        issuedAt={activeVersion?.createdAt ?? contract.createdAt}
-        content={displayContent}
-        contentHash={displayHash}
-        snapshot={displaySnapshot}
-        fallbackCompany={company}
-        fallbackClient={client as { company?: string | null; name?: string | null; personType?: "pj" | "pf" | null; legalName?: string | null; document?: string | null; representativeName?: string | null; representativeRole?: string | null; representativeCpf?: string | null } | null}
-      />
+      {printAttachment && printAttachment.content ? (
+        <LegalContractDocument
+          contractNumber={contract.contractNumber}
+          title={printAttachment.label}
+          documentKind={printAttachment.kind === "tap" ? "tap" : "anexo"}
+          versionNumber={activeVersion?.versionNumber ?? contract.currentVersion}
+          versionLabel={printAttachment.versionRef ?? activeVersion?.label}
+          status={contract.status}
+          issuedAt={printAttachment.addedAt ?? contract.createdAt}
+          content={printAttachment.content}
+          snapshot={displaySnapshot}
+          fallbackCompany={company}
+          fallbackClient={client as { company?: string | null; name?: string | null; personType?: "pj" | "pf" | null; legalName?: string | null; document?: string | null; representativeName?: string | null; representativeRole?: string | null; representativeCpf?: string | null } | null}
+        />
+      ) : (
+        <LegalContractDocument
+          contractNumber={contract.contractNumber}
+          title={contract.title}
+          documentKind={contract.documentKind}
+          versionNumber={activeVersion?.versionNumber ?? contract.currentVersion}
+          versionLabel={activeVersion?.label}
+          status={contract.status}
+          issuedAt={activeVersion?.createdAt ?? contract.createdAt}
+          content={displayContent}
+          contentHash={displayHash}
+          snapshot={displaySnapshot}
+          fallbackCompany={company}
+          fallbackClient={client as { company?: string | null; name?: string | null; personType?: "pj" | "pf" | null; legalName?: string | null; document?: string | null; representativeName?: string | null; representativeRole?: string | null; representativeCpf?: string | null } | null}
+        />
+      )}
+
+      {/* Modal de visualização de anexo ou checklist interno */}
+      <Modal
+        open={Boolean(viewingAttachment)}
+        onClose={() => setViewingAttachment(null)}
+        title={viewingAttachment?.label ?? "Anexo"}
+        description={
+          viewingAttachment?.kind === "auditoria" || viewingAttachment?.isPrivate
+            ? "Documento interno privado (PMO / Jurídico) — não incluído no PDF do contrato e não exportável ao cliente."
+            : "Visualização no padrão documental da ValeMind."
+        }
+        size="xl"
+      >
+        {viewingAttachment ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 text-xs">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                    viewingAttachment.kind === "auditoria" ||
+                    viewingAttachment.isPrivate
+                      ? "bg-amber-50 text-amber-900"
+                      : "bg-teal-50 text-teal-800"
+                  }`}
+                >
+                  {viewingAttachment.kind === "auditoria" ||
+                  viewingAttachment.isPrivate
+                    ? "Uso interno privado"
+                    : viewingAttachment.kind.toUpperCase()}
+                </span>
+                {viewingAttachment.versionRef ? (
+                  <span className="text-slate-500">
+                    Versão {viewingAttachment.versionRef}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2">
+                {viewingAttachment.content ? (
+                  <a
+                    href={`/api/contracts/${contract.id}/attachments/${viewingAttachment.id}?download=1`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Baixar .md
+                  </a>
+                ) : null}
+                {viewingAttachment.content &&
+                viewingAttachment.kind !== "auditoria" &&
+                !viewingAttachment.isPrivate ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingAttachment;
+                      setViewingAttachment(null);
+                      setPrintAttachment(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    Exportar PDF (A4)
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {viewingAttachment.content ? (
+              viewingAttachment.kind === "auditoria" ||
+              viewingAttachment.isPrivate ? (
+                <pre className="max-h-[65vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-amber-200 bg-amber-50/40 p-4 font-sans text-xs leading-relaxed text-slate-900">
+                  {viewingAttachment.content}
+                </pre>
+              ) : (
+                <div className="max-h-[68vh] overflow-y-auto rounded-xl border border-slate-200 bg-[#F1F1ED] p-4">
+                  <LegalContractDocument
+                    contractNumber={contract.contractNumber}
+                    title={viewingAttachment.label}
+                    documentKind={
+                      viewingAttachment.kind === "tap" ? "tap" : "anexo"
+                    }
+                    versionNumber={
+                      activeVersion?.versionNumber ?? contract.currentVersion
+                    }
+                    versionLabel={viewingAttachment.versionRef}
+                    status={contract.status}
+                    issuedAt={viewingAttachment.addedAt ?? contract.createdAt}
+                    content={viewingAttachment.content}
+                    snapshot={displaySnapshot}
+                    fallbackCompany={company}
+                    fallbackClient={client as { company?: string | null; name?: string | null; personType?: "pj" | "pf" | null; legalName?: string | null; document?: string | null; representativeName?: string | null; representativeRole?: string | null; representativeCpf?: string | null } | null}
+                  />
+                </div>
+              )
+            ) : (
+              <p className="text-xs text-slate-600">
+                Referência vinculada: <code>{viewingAttachment.url}</code>
+              </p>
+            )}
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

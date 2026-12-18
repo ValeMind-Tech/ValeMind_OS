@@ -285,6 +285,9 @@ export async function PATCH(
               notes: a.notes ?? null,
               versionRef: a.versionRef ?? `v${existing.currentVersion}`,
               addedAt: a.addedAt || nowIso,
+              content: a.content ?? null,
+              filename: a.filename ?? null,
+              isPrivate: a.isPrivate ?? a.kind === "auditoria",
             }))
           : undefined;
 
@@ -349,6 +352,9 @@ export async function PATCH(
               a.versionRef ??
               `v${shouldCreateVersion ? existing.currentVersion + 1 : existing.currentVersion}`,
             addedAt: a.addedAt || nowIso,
+            content: a.content ?? null,
+            filename: a.filename ?? null,
+            isPrivate: a.isPrivate ?? a.kind === "auditoria",
           }))
         : existing.attachments ?? [];
 

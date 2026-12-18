@@ -305,6 +305,9 @@ export async function POST(request: Request) {
       notes: a.notes ?? null,
       versionRef: a.versionRef ?? "v1",
       addedAt: a.addedAt || nowIso,
+      content: a.content ?? null,
+      filename: a.filename ?? null,
+      isPrivate: a.isPrivate ?? a.kind === "auditoria",
     }));
 
     const snapshotData = buildContractSnapshot({

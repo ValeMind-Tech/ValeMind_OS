@@ -87,6 +87,9 @@ export type ContractAttachment = {
   notes?: string | null;
   versionRef?: string | null;
   addedAt: string;
+  content?: string | null;
+  filename?: string | null;
+  isPrivate?: boolean;
 };
 
 export type ContractSnapshotData = {

@@ -679,6 +679,9 @@ export const contractAttachmentSchema = z.object({
   notes: optionalString,
   versionRef: optionalString,
   addedAt: z.string().optional(),
+  content: z.string().optional().nullable(),
+  filename: optionalString,
+  isPrivate: z.boolean().optional(),
 });
 
 export const contractDocumentSchema = z.object({
