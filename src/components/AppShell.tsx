@@ -8,6 +8,7 @@ import {
   Building2,
   CheckSquare,
   Compass,
+  FileSignature,
   FolderKanban,
   Home,
   KanbanSquare,
@@ -133,7 +134,13 @@ const PRIMARY_NAV: NavItem[] = [
     href: "/financeiro",
     label: "Financeiro",
     icon: Wallet,
-    matchPrefixes: ["/financeiro", "/contratos"],
+    matchPrefixes: ["/financeiro"],
+  },
+  {
+    href: "/contratos",
+    label: "Contratos",
+    icon: FileSignature,
+    matchPrefixes: ["/contratos"],
   },
 ];
 
@@ -170,6 +177,7 @@ const NAV_PREFETCH_API: Record<string, string[]> = {
   "/tarefas": ["/api/tasks?view=all", "/api/users", "/api/projects"],
   "/comercial/pipeline": ["/api/leads?", "/api/users"],
   "/financeiro": ["/api/financial?", "/api/clients", "/api/projects"],
+  "/contratos": ["/api/contracts", "/api/company"],
   "/planejamento": ["/api/strategic?year=2027", "/api/users"],
   "/reunioes": ["/api/meetings?", "/api/clients", "/api/projects"],
   "/configuracoes": ["/api/users", "/api/company"],

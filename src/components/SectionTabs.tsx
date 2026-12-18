@@ -52,8 +52,3 @@ export const COMMERCIAL_TABS: SectionTabItem[] = [
   { href: "/comercial/leads", label: "Lista de Leads", exact: true },
   { href: "/comercial/propostas", label: "Propostas", exact: true },
 ];
-
-export const FINANCE_TABS: SectionTabItem[] = [
-  { href: "/financeiro", label: "Caixa & MRR", exact: true },
-  { href: "/contratos", label: "Contratos", exact: true },
-];

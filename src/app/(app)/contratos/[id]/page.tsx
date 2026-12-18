@@ -362,7 +362,7 @@ export default function ContratoDetalhePage() {
               </button>
             ) : (
               <Link
-                href={`/contratos?parentContractId=${contract.id}&kind=aditivo`}
+                href={`/contratos/novo?parentContractId=${contract.id}&kind=aditivo`}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3.5 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-100"
               >
                 <FilePlus2 className="h-4 w-4" />

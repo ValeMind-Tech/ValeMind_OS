@@ -31,7 +31,6 @@ import type {
 } from "@/db/schema";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { fetchJsonCached, getCachedJson, invalidateApiCache } from "@/lib/client-cache";
-import { SectionTabs, FINANCE_TABS } from "@/components/SectionTabs";
 import { Modal } from "@/components/Modal";
 import {
   FinancialSimulator2027,
@@ -145,8 +144,11 @@ interface FinanceSummary {
 
 export default function FinanceiroPage() {
   const [tab, setTab] = useState<
-    "entries" | "expenses" | "cashflow" | "contracts" | "projects" | "simulator"
+    "entries" | "expenses" | "recurring" | "analytics"
   >("entries");
+  const [analyticsView, setAnalyticsView] = useState<
+    "cashflow" | "projects" | "simulator"
+  >("cashflow");
   const [entries, setEntries] = useState<FinancialEntryItem[]>([]);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
@@ -608,271 +610,212 @@ export default function FinanceiroPage() {
   });
 
   return (
-    <div className="space-y-5">
-      <SectionTabs items={FINANCE_TABS} />
-
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-[#141413]">
             Financeiro
           </h1>
           <p className="mt-0.5 text-sm text-[#575751]">
-            Contratos dos projetos, recebimentos, mensalidades e MRR.
+            Caixa, recebimentos, despesas e cobranças recorrentes dos projetos.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={openNewExpense}
-            className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 shadow-xs hover:bg-rose-100"
-          >
-            <Plus className="h-4 w-4" />
-            Nova Despesa / Reserva
-          </button>
-          <button
-            type="button"
-            onClick={() => openContractModal()}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-xs hover:bg-slate-50"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
-            Configurar Contrato
-          </button>
-          <button
-            type="button"
-            onClick={openNewEntry}
-            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-500"
-          >
-            <Plus className="h-4 w-4" />
-            Novo Recebimento
-          </button>
+          {tab === "expenses" ? (
+            <button
+              type="button"
+              onClick={openNewEntry}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E6E0] bg-white px-3 py-2 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F3F3EF]"
+            >
+              <Plus className="h-3.5 w-3.5 text-[#575751]" />
+              Novo recebimento
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openNewExpense}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E6E0] bg-white px-3 py-2 text-xs font-medium text-[#141413] transition-colors hover:bg-[#F3F3EF]"
+            >
+              <Plus className="h-3.5 w-3.5 text-[#575751]" />
+              Despesa / reserva
+            </button>
+          )}
+          {tab === "recurring" ? (
+            <button
+              type="button"
+              onClick={() => openContractModal()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Nova recorrência
+            </button>
+          ) : tab === "expenses" ? (
+            <button
+              type="button"
+              onClick={openNewExpense}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Nova despesa
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openNewEntry}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Novo recebimento
+            </button>
+          )}
         </div>
       </div>
 
-      {/* KPIs Reais */}
-      {summary ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Recebido no mês</p>
-            <p className="mt-1.5 text-lg font-bold text-emerald-700">
-              {formatCurrency(summary.receivedThisMonth)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Total geral: {formatCurrency(summary.totalReceivedAllTime)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Previsto no mês</p>
-            <p className="mt-1.5 text-lg font-bold text-slate-900">
-              {formatCurrency(summary.forecastThisMonth)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Futuro: {formatCurrency(summary.futureForecast)}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Pendentes</p>
-            <p className="mt-1.5 text-lg font-bold text-amber-700">
-              {formatCurrency(summary.pendingAmount)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Previstos + pendentes
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">Atrasados</p>
-            <p className="mt-1.5 text-lg font-bold text-rose-700">
-              {formatCurrency(summary.overdueAmount)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Vencidos não pagos
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">MRR Ativo</p>
-            <p className="mt-1.5 text-lg font-bold text-indigo-700">
-              {formatCurrency(summary.mrr)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Recorrência mensal
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">
-              Implantação (Setup)
-            </p>
-            <p className="mt-1.5 text-lg font-bold text-slate-900">
-              {formatCurrency(summary.setupContractedTotal)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-emerald-700">
-              Recebido: {formatCurrency(summary.oneTimeReceived)}
-            </p>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Segunda faixa: Contratado × Potencial × Despesas × Reserva Empresarial */}
+      {/* Faixa enxuta de 4 indicadores principais */}
       {summary ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs font-medium text-slate-500">
-              Realizado × Contratado (12m)
+          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
+            <p className="text-xs font-medium text-[#575751]">Recebido no mês</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight text-[#059669] tabular-nums">
+              {formatCurrency(summary.receivedThisMonth)}
             </p>
-            <p className="mt-1 text-sm font-semibold text-emerald-700">
-              Realizado: {formatCurrency(summary.totalReceivedAllTime)}
-            </p>
-            <p className="text-xs text-slate-600">
-              Contratado (setup + 12m MRR):{" "}
-              <strong>{formatCurrency(summary.contractedTotal)}</strong>
+            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
+              Acumulado: {formatCurrency(summary.totalReceivedAllTime)}
             </p>
           </div>
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-xs">
-            <p className="text-xs font-medium text-amber-800">
-              Potencial Comercial (Pipeline)
+
+          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#575751]">Previsto no mês</p>
+              {summary.overdueAmount > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626] tabular-nums">
+                  {formatCurrency(summary.overdueAmount)} atraso
+                </span>
+              ) : null}
+            </div>
+            <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
+              {formatCurrency(summary.forecastThisMonth)}
             </p>
-            <p className="mt-1 text-lg font-bold text-amber-900">
-              {formatCurrency(summary.potentialPipelineTotal)}
-            </p>
-            <p className="text-[11px] text-amber-800/80">
-              Setup est.: {formatCurrency(summary.potentialPipelineSetup)} · MRR:
-              +{formatCurrency(summary.potentialPipelineMonthly)}/mês
-            </p>
-          </div>
-          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 shadow-xs">
-            <p className="text-xs font-medium text-rose-800">
-              Despesas & Custos Fixos
-            </p>
-            <p className="mt-1 text-lg font-bold text-rose-800">
-              {formatCurrency(summary.expensesPaidThisMonth)}
-              <span className="text-xs font-normal text-rose-600"> /mês pago</span>
-            </p>
-            <p className="text-[11px] text-rose-700">
-              Fixo base: {formatCurrency(summary.effectiveMonthlyFixedCost)}/mês ·
-              Pendentes: {formatCurrency(summary.expensesPending)}
+            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
+              Pendentes totais: {formatCurrency(summary.pendingAmount)}
             </p>
           </div>
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-emerald-800">
-                Reserva Financeira
-              </p>
-              <span className="text-[11px] font-semibold text-emerald-700">
-                {summary.reserveMonthsCovered}/{summary.reserveTargetMonths}m
+
+          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
+            <p className="text-xs font-medium text-[#575751]">MRR ativo</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight text-[#0F766E] tabular-nums">
+              {formatCurrency(summary.mrr)}
+              <span className="text-xs font-normal text-[#87877F]">/mês</span>
+            </p>
+            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
+              Setup contratado: {formatCurrency(summary.setupContractedTotal)}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#575751]">Saídas &amp; reserva</p>
+              <span className="text-[11px] font-medium text-[#575751] tabular-nums">
+                {summary.reserveMonthsCovered}/{summary.reserveTargetMonths}m reserva
               </span>
             </div>
-            <p className="mt-1 text-lg font-bold text-emerald-900">
-              {formatCurrency(summary.reserveBalance)}
+            <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
+              {formatCurrency(summary.expensesPaidThisMonth)}
+              <span className="text-xs font-normal text-[#87877F]"> pago/mês</span>
             </p>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-100">
-              <div
-                className="h-full rounded-full bg-emerald-600"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    summary.reserveTargetAmount > 0
-                      ? Math.round(
-                          (summary.reserveBalance / summary.reserveTargetAmount) *
-                            100
-                        )
-                      : 0
-                  )}%`,
-                }}
-              />
-            </div>
-            <p className="mt-1 text-[11px] text-emerald-800/80">
-              Meta ({summary.reserveTargetMonths} meses fixos):{" "}
-              {formatCurrency(summary.reserveTargetAmount)}
+            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
+              Reserva: {formatCurrency(summary.reserveBalance)} · Fixo:{" "}
+              {formatCurrency(summary.effectiveMonthlyFixedCost)}
             </p>
           </div>
         </div>
       ) : null}
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2">
+      {/* Barra única de 4 abas */}
+      <nav
+        aria-label="Seções do financeiro"
+        className="flex items-center gap-1 overflow-x-auto border-b border-[#E6E6E0]"
+      >
         {[
-          {
-            id: "entries" as const,
-            label: `Recebimentos (${visibleEntries.length})`,
-          },
-          { id: "expenses" as const, label: `Despesas & Custos (${expenses.length})` },
-          { id: "cashflow" as const, label: "Fluxo de Caixa" },
-          { id: "contracts" as const, label: `Contratos (${contracts.length})` },
-          {
-            id: "projects" as const,
-            label: `Margem por Projeto (${summary?.byProject.length ?? 0})`,
-          },
-          { id: "simulator" as const, label: "Simulador 2027" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-xl px-3.5 py-2 text-sm font-medium transition ${
-              tab === t.id
-                ? "bg-slate-900 text-white"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+          { id: "entries" as const, label: "Recebimentos", count: visibleEntries.length },
+          { id: "expenses" as const, label: "Despesas & Reserva", count: expenses.length },
+          { id: "recurring" as const, label: "Recorrências", count: contracts.length },
+          { id: "analytics" as const, label: "Análises & Projeção", count: null },
+        ].map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`relative shrink-0 px-3.5 py-2.5 text-sm font-medium transition-colors duration-150 ${
+                active
+                  ? "text-[#141413]"
+                  : "text-[#575751] hover:text-[#141413]"
+              }`}
+            >
+              <span>{t.label}</span>
+              {t.count !== null ? (
+                <span className="ml-1.5 rounded-full bg-[#F3F3EF] px-1.5 py-0.5 text-[11px] font-medium text-[#575751] tabular-nums">
+                  {t.count}
+                </span>
+              ) : null}
+              {active ? (
+                <span className="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-[#0F766E]" />
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
 
       {loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-          Sincronizando lançamentos e recorrências no Neon...
+        <div className="rounded-xl border border-[#E6E6E0] bg-white p-12 text-center text-sm text-[#87877F]">
+          Sincronizando lançamentos e recorrências...
         </div>
       ) : error ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-700">
           {error}
         </div>
       ) : tab === "entries" ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-xs">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[#E6E6E0] bg-white p-3 lg:flex-row lg:items-center">
+            <div className="inline-flex shrink-0 rounded-lg border border-[#E6E6E0] bg-[#F7F7F5] p-0.5 text-xs">
               {[
-                { value: "current" as const, label: "Mês atual" },
-                { value: "next" as const, label: "Atual + Próximo mês" },
+                { value: "current" as const, label: "Este mês" },
+                { value: "next" as const, label: "60 dias" },
                 { value: "all" as const, label: `Todos (${entries.length})` },
               ].map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => setPeriodFilter(opt.value)}
-                  className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                  className={`rounded-md px-2.5 py-1.5 font-medium transition-colors ${
                     periodFilter === opt.value
-                      ? "bg-indigo-600 text-white"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-[#141413] shadow-2xs"
+                      : "text-[#575751] hover:text-[#141413]"
                   }`}
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
-            <span className="text-xs text-slate-500">
-              {periodFilter === "current"
-                ? "Exibindo apenas os vencimentos deste mês (e eventuais atrasados)."
-                : periodFilter === "next"
-                  ? "Exibindo este mês e o próximo mês."
-                  : "Exibindo todo o histórico e previsões cadastradas."}
-            </span>
-          </div>
 
-          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs md:grid-cols-12">
-            <div className="relative md:col-span-6">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#87877F]" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Buscar descrição, cliente ou projeto..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none"
+                className="h-9 w-full rounded-lg border border-[#E6E6E0] bg-[#F7F7F5] pl-9 pr-3 text-sm text-[#141413] placeholder:text-[#87877F] focus:border-[#0F766E] focus:bg-white focus:outline-none"
               />
             </div>
-            <div className="md:col-span-3">
+
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="h-9 rounded-lg border border-[#E6E6E0] bg-white px-2.5 text-xs font-medium text-[#141413] focus:border-[#0F766E] focus:outline-none"
               >
                 <option value="all">Todos os status</option>
                 {FINANCIAL_STATUSES.map((s) => (
@@ -881,12 +824,10 @@ export default function FinanceiroPage() {
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="md:col-span-3">
               <select
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="h-9 rounded-lg border border-[#E6E6E0] bg-white px-2.5 text-xs font-medium text-[#141413] focus:border-[#0F766E] focus:outline-none"
               >
                 <option value="all">Pontual + Recorrente</option>
                 {FINANCIAL_ENTRY_TYPES.map((t) => (
@@ -899,79 +840,79 @@ export default function FinanceiroPage() {
           </div>
 
           {visibleEntries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
-              <Wallet className="mx-auto h-10 w-10 text-slate-300" />
-              <h3 className="mt-3 text-base font-semibold text-slate-900">
-                Nenhum recebimento cadastrado
+            <div className="rounded-xl border border-dashed border-[#D6D6CE] bg-white p-12 text-center">
+              <Wallet className="mx-auto h-9 w-9 text-[#87877F]" />
+              <h3 className="mt-3 text-sm font-semibold text-[#141413]">
+                Nenhum recebimento neste filtro
               </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Configure o contrato de um projeto (gerando mensalidades automaticamente) ou registre um recebimento pontual.
+              <p className="mt-1 text-xs text-[#575751]">
+                Configure uma recorrência de projeto ou registre um recebimento pontual.
               </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={openNewEntry}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#115E59]"
                 >
-                  <Plus className="h-4 w-4" />
-                  Novo Recebimento
+                  <Plus className="h-3.5 w-3.5" />
+                  Novo recebimento
                 </button>
                 <button
                   type="button"
                   onClick={() => openContractModal()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E6E0] bg-white px-3.5 py-2 text-xs font-medium text-[#141413] hover:bg-[#F3F3EF]"
                 >
-                  <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
-                  Configurar Contrato
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F766E]" />
+                  Configurar recorrência
                 </button>
               </div>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-hidden rounded-xl border border-[#E6E6E0] bg-white">
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <table className="min-w-full divide-y divide-[#E6E6E0] text-left text-sm">
+                  <thead className="bg-[#F7F7F5] text-[11px] font-semibold uppercase tracking-wider text-[#575751]">
                     <tr>
-                      <th className="px-4 py-3">Descrição / Cliente</th>
-                      <th className="px-4 py-3">Tipo</th>
-                      <th className="px-4 py-3">Vencimento / Pago em</th>
-                      <th className="px-4 py-3">Valor</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Ações</th>
+                      <th className="px-4 py-2.5">Descrição / Cliente</th>
+                      <th className="px-4 py-2.5">Tipo</th>
+                      <th className="px-4 py-2.5">Vencimento</th>
+                      <th className="px-4 py-2.5">Valor</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#F1F1ED]">
                     {visibleEntries.map((entry) => {
                       const st = FINANCIAL_STATUS_MAP[entry.status];
                       return (
-                        <tr key={entry.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-3.5 align-top">
-                            <p className="font-semibold text-slate-900">
+                        <tr key={entry.id} className="transition-colors hover:bg-[#F7F7F5]/70">
+                          <td className="px-4 py-3 align-top">
+                            <p className="font-medium text-[#141413]">
                               {entry.description}
                             </p>
-                            <div className="mt-0.5 flex flex-wrap gap-2 text-xs text-slate-500">
+                            <div className="mt-0.5 flex flex-wrap gap-1.5 text-xs text-[#575751]">
                               <Link
                                 href={`/clientes/${entry.clientId}`}
-                                className="hover:text-indigo-600 hover:underline"
+                                className="hover:text-[#0F766E] hover:underline"
                               >
                                 {entry.clientCompany}
                               </Link>
                               {entry.projectId && entry.projectName ? (
                                 <Link
                                   href={`/projetos/${entry.projectId}`}
-                                  className="text-indigo-600 hover:underline"
+                                  className="text-[#0F766E] hover:underline"
                                 >
                                   · {entry.projectName}
                                 </Link>
                               ) : null}
                             </div>
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3 align-top">
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                                 entry.entryType === "recorrente"
-                                  ? "bg-indigo-50 text-indigo-700"
-                                  : "bg-slate-100 text-slate-700"
+                                  ? "bg-[#F0FDFA] text-[#0F766E]"
+                                  : "bg-[#F3F3EF] text-[#575751]"
                               }`}
                             >
                               {entry.entryType === "recorrente" ? (
@@ -984,12 +925,12 @@ export default function FinanceiroPage() {
                                 : "Pontual"}
                             </span>
                           </td>
-                          <td className="px-4 py-3.5 align-top text-xs">
+                          <td className="px-4 py-3 align-top text-xs tabular-nums">
                             <div
                               className={
                                 entry.status === "atrasado"
-                                  ? "inline-flex items-center gap-1 font-semibold text-rose-700"
-                                  : "text-slate-700"
+                                  ? "inline-flex items-center gap-1 font-semibold text-[#DC2626]"
+                                  : "text-[#141413]"
                               }
                             >
                               {entry.status === "atrasado" ? (
@@ -998,15 +939,15 @@ export default function FinanceiroPage() {
                               {formatDate(entry.dueDate)}
                             </div>
                             {entry.paidAt ? (
-                              <div className="mt-0.5 text-emerald-700">
-                                Pago: {formatDate(entry.paidAt)}
+                              <div className="mt-0.5 text-[#059669]">
+                                Pago {formatDate(entry.paidAt)}
                               </div>
                             ) : null}
                           </td>
-                          <td className="px-4 py-3.5 align-top font-semibold text-slate-900">
+                          <td className="px-4 py-3 align-top font-semibold text-[#141413] tabular-nums">
                             {formatCurrency(entry.amount)}
                           </td>
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-4 py-3 align-top">
                             <select
                               value={entry.status}
                               onChange={(e) =>
@@ -1015,20 +956,20 @@ export default function FinanceiroPage() {
                                   e.target.value as FinancialStatus
                                 )
                               }
-                              className={`rounded-full border px-2.5 py-1 text-xs font-medium focus:outline-none ${st.badgeClass}`}
+                              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium focus:outline-none ${st.badgeClass}`}
                             >
                               {FINANCIAL_STATUSES.map((opt) => (
                                 <option
                                   key={opt.value}
                                   value={opt.value}
-                                  className="bg-white text-slate-900"
+                                  className="bg-white text-[#141413]"
                                 >
                                   {opt.label}
                                 </option>
                               ))}
                             </select>
                           </td>
-                          <td className="px-4 py-3.5 align-top text-right">
+                          <td className="px-4 py-3 align-top text-right">
                             <div className="inline-flex items-center gap-1">
                               {entry.status !== "pago" &&
                               entry.status !== "cancelado" ? (
@@ -1038,7 +979,7 @@ export default function FinanceiroPage() {
                                     handleQuickStatus(entry.id, "pago")
                                   }
                                   title="Marcar como pago"
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-[#059669] hover:bg-emerald-100"
                                 >
                                   <CheckCircle2 className="h-3.5 w-3.5" />
                                   Pagar
@@ -1047,16 +988,16 @@ export default function FinanceiroPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditEntry(entry)}
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                                className="rounded-md p-1.5 text-[#575751] hover:bg-[#F3F3EF] hover:text-[#141413]"
                               >
-                                <Pencil className="h-4 w-4" />
+                                <Pencil className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteEntry(entry)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                className="rounded-md p-1.5 text-[#87877F] hover:bg-rose-50 hover:text-[#DC2626]"
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             </div>
                           </td>
@@ -1069,147 +1010,179 @@ export default function FinanceiroPage() {
             </div>
           )}
         </div>
-      ) : tab === "contracts" ? (
-        contracts.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
-            <FileSpreadsheet className="mx-auto h-10 w-10 text-slate-300" />
-            <h3 className="mt-3 text-base font-semibold text-slate-900">
-              Nenhum contrato configurado
-            </h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Configure o contrato de um projeto para definir parcelas, vencimento e mensalidade recorrente automática.
+      ) : tab === "recurring" ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E6E0] bg-white px-4 py-3">
+            <p className="text-xs text-[#575751]">
+              Regras de cobrança mensal e setup dos projetos (geram lançamentos automaticamente). Para minutas jurídicas e PDFs, use{" "}
+              <Link href="/contratos" className="font-medium text-[#0F766E] hover:underline">
+                Contratos
+              </Link>
+              .
             </p>
             <button
               type="button"
               onClick={() => openContractModal()}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-            >
-              <Plus className="h-4 w-4" />
-              Configurar primeiro contrato
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {contracts.map((c) => (
-              <div
-                key={c.id}
-                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <Link
-                      href={`/projetos/${c.projectId}`}
-                      className="text-base font-semibold text-slate-900 hover:text-indigo-600"
-                    >
-                      {c.projectName}
-                    </Link>
-                    <p className="text-xs text-slate-500">{c.clientCompany}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        c.active
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-slate-100 text-slate-600"
-                      }`}
-                    >
-                      {c.active ? "Recorrência ativa" : "Pausado"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openContractModal(c)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-3 gap-3 rounded-xl bg-slate-50 p-3 text-xs">
-                  <div>
-                    <p className="text-slate-500">Vendido</p>
-                    <p className="mt-0.5 font-semibold text-slate-900">
-                      {formatCurrency(c.totalSoldValue)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-slate-500">Implantação</p>
-                    <p className="mt-0.5 font-semibold text-slate-900">
-                      {formatCurrency(c.setupValue ?? c.totalSoldValue)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-slate-500">Mensalidade</p>
-                    <p className="mt-0.5 font-semibold text-emerald-700">
-                      {formatCurrency(c.monthlyFee)}/mês
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500">
-                  <span>
-                    Vencimento dia {c.dueDay}
-                    {c.secondDueDay ? ` e dia ${c.secondDueDay} (50/50)` : ""}
-                  </span>
-                  {c.paymentMethod ? <span>· {c.paymentMethod}</span> : null}
-                  <span>· {c.installmentsCount} parcela(s)</span>
-                  {c.billingStartDate ? (
-                    <span>· Início: {formatDate(c.billingStartDate)}</span>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        )
-      ) : tab === "expenses" ? (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-            <p className="text-xs text-slate-600">
-              Cadastre custos fixos (cloud, ferramentas, assinaturas), custos por
-              projeto, impostos e aportes na reserva financeira.
-            </p>
-            <button
-              type="button"
-              onClick={openNewExpense}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
             >
               <Plus className="h-3.5 w-3.5" />
-              Registrar Despesa / Aporte
+              Configurar recorrência
             </button>
           </div>
 
+          {contracts.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D6D6CE] bg-white p-12 text-center">
+              <FileSpreadsheet className="mx-auto h-9 w-9 text-[#87877F]" />
+              <h3 className="mt-3 text-sm font-semibold text-[#141413]">
+                Nenhuma recorrência configurada
+              </h3>
+              <p className="mt-1 text-xs text-[#575751]">
+                Defina o dia de vencimento e mensalidade de um projeto para automatizar os lançamentos mensais.
+              </p>
+              <button
+                type="button"
+                onClick={() => openContractModal()}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#115E59]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Configurar primeira recorrência
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-[#E6E6E0] bg-white">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-[#E6E6E0] text-left text-sm">
+                  <thead className="bg-[#F7F7F5] text-[11px] font-semibold uppercase tracking-wider text-[#575751]">
+                    <tr>
+                      <th className="px-4 py-2.5">Projeto / Cliente</th>
+                      <th className="px-4 py-2.5">Setup</th>
+                      <th className="px-4 py-2.5">Mensalidade</th>
+                      <th className="px-4 py-2.5">Regra de cobrança</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F1ED]">
+                    {contracts.map((c) => (
+                      <tr key={c.id} className="transition-colors hover:bg-[#F7F7F5]/70">
+                        <td className="px-4 py-3">
+                          <Link
+                            href={`/projetos/${c.projectId}`}
+                            className="font-medium text-[#141413] hover:text-[#0F766E]"
+                          >
+                            {c.projectName}
+                          </Link>
+                          <p className="text-xs text-[#575751]">{c.clientCompany}</p>
+                        </td>
+                        <td className="px-4 py-3 text-xs font-medium text-[#141413] tabular-nums">
+                          {formatCurrency(c.setupValue ?? c.totalSoldValue)}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-[#0F766E] tabular-nums">
+                          {formatCurrency(c.monthlyFee)}/mês
+                        </td>
+                        <td className="px-4 py-3 text-xs text-[#575751] tabular-nums">
+                          Dia {c.dueDay}
+                          {c.secondDueDay ? ` e ${c.secondDueDay}` : ""}
+                          {c.paymentMethod ? ` · ${c.paymentMethod}` : ""}
+                          {c.billingStartDate ? ` · Início ${formatDate(c.billingStartDate)}` : ""}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              c.active
+                                ? "bg-emerald-50 text-[#059669]"
+                                : "bg-[#F3F3EF] text-[#575751]"
+                            }`}
+                          >
+                            {c.active ? "Ativa" : "Pausada"}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openContractModal(c)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E6E6E0] bg-white px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#F3F3EF]"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Editar
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : tab === "expenses" ? (
+        <div className="space-y-4">
+          {summary ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6E6E0] bg-white px-4 py-3 text-xs">
+              <div className="flex flex-wrap items-center gap-4 text-[#575751] tabular-nums">
+                <span>
+                  Custo fixo base:{" "}
+                  <strong className="text-[#141413]">
+                    {formatCurrency(summary.effectiveMonthlyFixedCost)}/mês
+                  </strong>
+                </span>
+                <span>
+                  Pendentes:{" "}
+                  <strong className="text-[#141413]">
+                    {formatCurrency(summary.expensesPending)}
+                  </strong>
+                </span>
+                <span>
+                  Reserva atual:{" "}
+                  <strong className="text-[#059669]">
+                    {formatCurrency(summary.reserveBalance)}
+                  </strong>{" "}
+                  / meta {formatCurrency(summary.reserveTargetAmount)} ({summary.reserveTargetMonths}m)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={openNewExpense}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Registrar despesa / aporte
+              </button>
+            </div>
+          ) : null}
+
           {expenses.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-dashed border-[#D6D6CE] bg-white p-12 text-center text-sm text-[#575751]">
               Nenhuma despesa, custo fixo ou aporte na reserva cadastrado ainda.
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <div className="overflow-hidden rounded-xl border border-[#E6E6E0] bg-white">
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <table className="min-w-full divide-y divide-[#E6E6E0] text-left text-sm">
+                  <thead className="bg-[#F7F7F5] text-[11px] font-semibold uppercase tracking-wider text-[#575751]">
                     <tr>
-                      <th className="px-4 py-3">Descrição / Categoria</th>
-                      <th className="px-4 py-3">Tipo</th>
-                      <th className="px-4 py-3">Vencimento</th>
-                      <th className="px-4 py-3">Valor</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Ações</th>
+                      <th className="px-4 py-2.5">Descrição / Categoria</th>
+                      <th className="px-4 py-2.5">Tipo</th>
+                      <th className="px-4 py-2.5">Vencimento</th>
+                      <th className="px-4 py-2.5">Valor</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5 text-right">Ações</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#F1F1ED]">
                     {expenses.map((ex) => {
                       const typeMeta = EXPENSE_TYPE_MAP[ex.expenseType];
                       const stMeta = FINANCIAL_STATUS_MAP[ex.status];
                       return (
-                        <tr key={ex.id} className="hover:bg-slate-50/70">
+                        <tr key={ex.id} className="transition-colors hover:bg-[#F7F7F5]/70">
                           <td className="px-4 py-3">
-                            <p className="font-medium text-slate-900">
+                            <p className="font-medium text-[#141413]">
                               {ex.description}
                             </p>
-                            <p className="text-xs text-slate-500">
+                            <p className="text-xs text-[#575751]">
                               {ex.category || "Geral"}
-                              {ex.projectName ? ` · Projeto: ${ex.projectName}` : ""}
-                              {ex.recurring ? " · Recorrente mensal" : ""}
+                              {ex.projectName ? ` · ${ex.projectName}` : ""}
+                              {ex.recurring ? " · Mensal" : ""}
                             </p>
                           </td>
                           <td className="px-4 py-3">
@@ -1219,10 +1192,10 @@ export default function FinanceiroPage() {
                               {typeMeta.label}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-xs text-slate-600">
+                          <td className="px-4 py-3 text-xs text-[#575751] tabular-nums">
                             {formatDate(ex.dueDate)}
                           </td>
-                          <td className="px-4 py-3 font-semibold text-slate-900">
+                          <td className="px-4 py-3 font-semibold text-[#141413] tabular-nums">
                             {formatCurrency(ex.amount)}
                           </td>
                           <td className="px-4 py-3">
@@ -1240,7 +1213,7 @@ export default function FinanceiroPage() {
                                   onClick={() =>
                                     handleExpenseQuickStatus(ex.id, "pago")
                                   }
-                                  className="rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                                  className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-[#059669] hover:bg-emerald-100"
                                 >
                                   Marcar pago
                                 </button>
@@ -1248,14 +1221,14 @@ export default function FinanceiroPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditExpense(ex)}
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                                className="rounded-md p-1.5 text-[#575751] hover:bg-[#F3F3EF]"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteExpense(ex)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                className="rounded-md p-1.5 text-[#87877F] hover:bg-rose-50 hover:text-[#DC2626]"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1270,148 +1243,206 @@ export default function FinanceiroPage() {
             </div>
           )}
         </div>
-      ) : tab === "cashflow" ? (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-base font-semibold text-slate-900">
-              Fluxo de Caixa Mensal (Realizado × Projetado)
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Receitas pagas são exibidas separadamente de recebimentos previstos
-              e contratos futuros. Nenhum valor contratado é marcado como pago
-              automaticamente.
-            </p>
-            <div className="mt-5 overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2.5">Mês</th>
-                    <th className="px-3 py-2.5 text-right">Entradas Realizadas</th>
-                    <th className="px-3 py-2.5 text-right">Entradas Previstas</th>
-                    <th className="px-3 py-2.5 text-right">Saídas Realizadas</th>
-                    <th className="px-3 py-2.5 text-right">Saídas Previstas</th>
-                    <th className="px-3 py-2.5 text-right">Saldo Projetado</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {(summary?.monthlyCashflow ?? []).map((cf) => (
-                    <tr key={cf.month} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5 font-semibold text-slate-900">
-                        {cf.label}
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
-                        {formatCurrency(cf.realizedIn)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-indigo-700">
-                        {formatCurrency(cf.projectedIn)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-rose-700">
-                        {formatCurrency(cf.realizedOut)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-amber-700">
-                        {formatCurrency(cf.projectedOut)}
-                      </td>
-                      <td
-                        className={`px-3 py-2.5 text-right font-semibold ${
-                          cf.netProjected >= 0
-                            ? "text-emerald-700"
-                            : "text-rose-700"
-                        }`}
-                      >
-                        {formatCurrency(cf.netProjected)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      ) : tab === "simulator" ? (
-        <FinancialSimulator2027
-          currentActiveMrr={summary?.mrr ?? 0}
-          openLeads={openLeads}
-          initialDefaults={
-            simulatorDefaults ?? {
-              extraNewClients: 5,
-              avgSetupTicket: 3000,
-              avgMonthlyFee: 350,
-              monthlyFixedCosts: 500,
-              taxRatePct: 6,
-              reserveTargetMonths: 6,
-              newClientStartMonth: "2027-03",
-              selectedLeadAssumptions: {},
-            }
-          }
-        />
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Projeto / Cliente</th>
-                  <th className="px-4 py-3">Implantação</th>
-                  <th className="px-4 py-3">Recebido (Pago)</th>
-                  <th className="px-4 py-3">A receber</th>
-                  <th className="px-4 py-3">MRR</th>
-                  <th className="px-4 py-3">Custos Projeto</th>
-                  <th className="px-4 py-3">Margem Est.</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(summary?.byProject ?? []).length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-10 text-center text-sm text-slate-500"
-                    >
-                      Nenhum projeto com movimentação financeira ainda.
-                    </td>
-                  </tr>
-                ) : (
-                  summary!.byProject.map((bp) => (
-                    <tr key={bp.projectId} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5">
-                        <Link
-                          href={`/projetos/${bp.projectId}`}
-                          className="font-semibold text-slate-900 hover:text-indigo-600"
-                        >
-                          {bp.projectName}
-                        </Link>
-                        <p className="text-xs text-slate-500">
-                          {bp.clientCompany}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3.5 font-medium text-slate-900">
-                        {formatCurrency(bp.setupContracted)}
-                      </td>
-                      <td className="px-4 py-3.5 font-semibold text-emerald-700">
-                        {formatCurrency(bp.received)}
-                      </td>
-                      <td className="px-4 py-3.5 font-medium text-amber-700">
-                        {formatCurrency(bp.receivable)}
-                      </td>
-                      <td className="px-4 py-3.5 font-semibold text-indigo-700">
-                        {formatCurrency(bp.monthlyFee)}/mês
-                      </td>
-                      <td className="px-4 py-3.5 text-rose-700">
-                        {formatCurrency(bp.projectCosts)}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="font-semibold text-emerald-700">
-                          {formatCurrency(bp.marginValue)}
-                        </span>
-                        <span className="ml-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                          {bp.marginPct}%
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+        <div className="space-y-4">
+          {/* Resumo executivo secundário + seletor de visão analítica */}
+          {summary ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3">
+                <p className="text-xs text-[#575751]">Contratado (setup + 12m MRR)</p>
+                <p className="mt-1 text-base font-semibold text-[#141413] tabular-nums">
+                  {formatCurrency(summary.contractedTotal)}
+                </p>
+                <p className="text-xs text-[#87877F] tabular-nums">
+                  Realizado até hoje: {formatCurrency(summary.totalReceivedAllTime)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3">
+                <p className="text-xs text-[#575751]">Potencial comercial (Pipeline)</p>
+                <p className="mt-1 text-base font-semibold text-[#141413] tabular-nums">
+                  {formatCurrency(summary.potentialPipelineTotal)}
+                </p>
+                <p className="text-xs text-[#87877F] tabular-nums">
+                  Setup est.: {formatCurrency(summary.potentialPipelineSetup)} · MRR: +
+                  {formatCurrency(summary.potentialPipelineMonthly)}/mês
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3">
+                <p className="text-xs text-[#575751]">Implantação (Setup)</p>
+                <p className="mt-1 text-base font-semibold text-[#141413] tabular-nums">
+                  {formatCurrency(summary.setupContractedTotal)}
+                </p>
+                <p className="text-xs text-[#059669] tabular-nums">
+                  Recebido: {formatCurrency(summary.oneTimeReceived)}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="inline-flex rounded-lg border border-[#E6E6E0] bg-[#F1F1ED] p-0.5 text-xs">
+            {[
+              { id: "cashflow" as const, label: "Fluxo de Caixa" },
+              {
+                id: "projects" as const,
+                label: `Margem por Projeto (${summary?.byProject.length ?? 0})`,
+              },
+              { id: "simulator" as const, label: "Simulador 2027" },
+            ].map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => setAnalyticsView(v.id)}
+                className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                  analyticsView === v.id
+                    ? "bg-white text-[#141413] shadow-2xs"
+                    : "text-[#575751] hover:text-[#141413]"
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
           </div>
+
+          {analyticsView === "cashflow" ? (
+            <div className="overflow-hidden rounded-xl border border-[#E6E6E0] bg-white">
+              <div className="border-b border-[#F1F1ED] px-4 py-3">
+                <h2 className="text-sm font-semibold text-[#141413]">
+                  Fluxo de Caixa Mensal (Realizado × Projetado)
+                </h2>
+                <p className="mt-0.5 text-xs text-[#575751]">
+                  Receitas pagas separadas de previsões futuras; nenhum valor é marcado como pago automaticamente.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-[#E6E6E0] text-left text-xs tabular-nums">
+                  <thead className="bg-[#F7F7F5] text-[11px] font-semibold uppercase tracking-wider text-[#575751]">
+                    <tr>
+                      <th className="px-4 py-2.5">Mês</th>
+                      <th className="px-4 py-2.5 text-right">Entradas Realizadas</th>
+                      <th className="px-4 py-2.5 text-right">Entradas Previstas</th>
+                      <th className="px-4 py-2.5 text-right">Saídas Realizadas</th>
+                      <th className="px-4 py-2.5 text-right">Saídas Previstas</th>
+                      <th className="px-4 py-2.5 text-right">Saldo Projetado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F1ED]">
+                    {(summary?.monthlyCashflow ?? []).map((cf) => (
+                      <tr key={cf.month} className="hover:bg-[#F7F7F5]/70">
+                        <td className="px-4 py-2.5 font-medium text-[#141413]">
+                          {cf.label}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-[#059669]">
+                          {formatCurrency(cf.realizedIn)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-[#0F766E]">
+                          {formatCurrency(cf.projectedIn)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-[#DC2626]">
+                          {formatCurrency(cf.realizedOut)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-[#D97706]">
+                          {formatCurrency(cf.projectedOut)}
+                        </td>
+                        <td
+                          className={`px-4 py-2.5 text-right font-semibold ${
+                            cf.netProjected >= 0 ? "text-[#059669]" : "text-[#DC2626]"
+                          }`}
+                        >
+                          {formatCurrency(cf.netProjected)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : analyticsView === "simulator" ? (
+            <FinancialSimulator2027
+              currentActiveMrr={summary?.mrr ?? 0}
+              openLeads={openLeads}
+              initialDefaults={
+                simulatorDefaults ?? {
+                  extraNewClients: 5,
+                  avgSetupTicket: 3000,
+                  avgMonthlyFee: 350,
+                  monthlyFixedCosts: 500,
+                  taxRatePct: 6,
+                  reserveTargetMonths: 6,
+                  newClientStartMonth: "2027-03",
+                  selectedLeadAssumptions: {},
+                }
+              }
+            />
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-[#E6E6E0] bg-white">
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-[#E6E6E0] text-left text-sm tabular-nums">
+                  <thead className="bg-[#F7F7F5] text-[11px] font-semibold uppercase tracking-wider text-[#575751]">
+                    <tr>
+                      <th className="px-4 py-2.5">Projeto / Cliente</th>
+                      <th className="px-4 py-2.5">Implantação</th>
+                      <th className="px-4 py-2.5">Recebido</th>
+                      <th className="px-4 py-2.5">A receber</th>
+                      <th className="px-4 py-2.5">MRR</th>
+                      <th className="px-4 py-2.5">Custos</th>
+                      <th className="px-4 py-2.5">Margem Est.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1F1ED]">
+                    {(summary?.byProject ?? []).length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="px-4 py-10 text-center text-sm text-[#575751]"
+                        >
+                          Nenhum projeto com movimentação financeira ainda.
+                        </td>
+                      </tr>
+                    ) : (
+                      summary!.byProject.map((bp) => (
+                        <tr key={bp.projectId} className="hover:bg-[#F7F7F5]/70">
+                          <td className="px-4 py-3">
+                            <Link
+                              href={`/projetos/${bp.projectId}`}
+                              className="font-medium text-[#141413] hover:text-[#0F766E]"
+                            >
+                              {bp.projectName}
+                            </Link>
+                            <p className="text-xs text-[#575751]">
+                              {bp.clientCompany}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 font-medium text-[#141413]">
+                            {formatCurrency(bp.setupContracted)}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#059669]">
+                            {formatCurrency(bp.received)}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-[#D97706]">
+                            {formatCurrency(bp.receivable)}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#0F766E]">
+                            {formatCurrency(bp.monthlyFee)}/mês
+                          </td>
+                          <td className="px-4 py-3 text-[#DC2626]">
+                            {formatCurrency(bp.projectCosts)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-semibold text-[#059669]">
+                              {formatCurrency(bp.marginValue)}
+                            </span>
+                            <span className="ml-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#059669]">
+                              {bp.marginPct}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1617,20 +1648,20 @@ export default function FinanceiroPage() {
             <button
               type="submit"
               disabled={savingEntry}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59] disabled:opacity-60"
             >
-              {savingEntry ? "Salvando..." : "Salvar Recebimento"}
+              {savingEntry ? "Salvando..." : "Salvar recebimento"}
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Modal Contrato do Projeto */}
+      {/* Modal Regra de Recorrência do Projeto */}
       <Modal
         open={contractModalOpen}
         onClose={() => setContractModalOpen(false)}
-        title="Contrato Financeiro do Projeto"
-        description="Mensalidades recorrentes ativas geram automaticamente os lançamentos dos meses seguintes."
+        title="Recorrência de Cobrança do Projeto"
+        description="Define setup, vencimento e mensalidade recorrente automática (não substitui o contrato jurídico)."
         size="lg"
       >
         <form onSubmit={handleSaveContract} className="space-y-4">
@@ -1889,9 +1920,9 @@ export default function FinanceiroPage() {
             <button
               type="submit"
               disabled={savingContract}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59] disabled:opacity-60"
             >
-              {savingContract ? "Salvando..." : "Salvar Contrato"}
+              {savingContract ? "Salvando..." : "Salvar recorrência"}
             </button>
           </div>
         </form>
@@ -2063,9 +2094,9 @@ export default function FinanceiroPage() {
             <button
               type="submit"
               disabled={savingExpense}
-              className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59] disabled:opacity-60"
             >
-              {savingExpense ? "Salvando..." : "Salvar Despesa"}
+              {savingExpense ? "Salvando..." : "Salvar despesa"}
             </button>
           </div>
         </form>
