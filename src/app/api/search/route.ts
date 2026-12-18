@@ -4,6 +4,7 @@ import { db } from "@/db";
 import {
   clients,
   contacts,
+  contractDocuments,
   leads,
   meetings,
   projects,
@@ -12,7 +13,10 @@ import {
   tasks,
 } from "@/db/schema";
 import { requireApiAuth } from "@/lib/auth";
-import { sanitizeSearchForVmOps } from "@/lib/agent-policy";
+import {
+  sanitizeSearchForVmOps,
+  sanitizeSearchForVmPmo,
+} from "@/lib/agent-policy";
 
 export async function GET(request: Request) {
   const auth = await requireApiAuth(undefined, {
@@ -32,12 +36,14 @@ export async function GET(request: Request) {
       projects: [],
       tasks: [],
       meetings: [],
+      contracts: [],
       secrets: [],
       contacts: [],
     });
   }
 
   const pattern = `%${q}%`;
+  const skipSensitive = auth.isVmOps || auth.isVmPmo;
 
   const [
     leadRows,
@@ -46,10 +52,11 @@ export async function GET(request: Request) {
     projectRows,
     taskRows,
     meetingRows,
+    contractRows,
     secretRows,
     contactRows,
   ] = await Promise.all([
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -69,7 +76,7 @@ export async function GET(request: Request) {
           )
           .orderBy(desc(leads.updatedAt))
           .limit(5),
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -160,8 +167,30 @@ export async function GET(request: Request) {
       )
       .orderBy(desc(meetings.meetingDate))
       .limit(5),
-    // PRD seção 11 & 12: busca credenciais SOMENTE pelo nome, serviço, projeto ou empresa do cliente (NUNCA pelo segredo)
     auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: contractDocuments.id,
+            contractNumber: contractDocuments.contractNumber,
+            title: contractDocuments.title,
+            documentKind: contractDocuments.documentKind,
+            status: contractDocuments.status,
+            clientCompany: clients.company,
+          })
+          .from(contractDocuments)
+          .innerJoin(clients, eq(contractDocuments.clientId, clients.id))
+          .where(
+            or(
+              ilike(contractDocuments.title, pattern),
+              ilike(contractDocuments.contractNumber, pattern),
+              ilike(clients.company, pattern)
+            )
+          )
+          .orderBy(desc(contractDocuments.updatedAt))
+          .limit(5),
+    // PRD seção 11 & 12: busca credenciais SOMENTE pelo nome, serviço, projeto ou empresa do cliente (NUNCA pelo segredo)
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -184,7 +213,7 @@ export async function GET(request: Request) {
           )
           .orderBy(desc(secrets.updatedAt))
           .limit(5),
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -217,6 +246,17 @@ export async function GET(request: Request) {
     );
   }
 
+  if (auth.isVmPmo) {
+    return NextResponse.json(
+      sanitizeSearchForVmPmo({
+        clients: clientRows,
+        projects: projectRows,
+        meetings: meetingRows,
+        contracts: contractRows,
+      })
+    );
+  }
+
   return NextResponse.json({
     leads: leadRows,
     proposals: proposalRows,
@@ -224,6 +264,7 @@ export async function GET(request: Request) {
     projects: projectRows,
     tasks: taskRows,
     meetings: meetingRows,
+    contracts: contractRows,
     secrets: secretRows,
     contacts: contactRows,
   });

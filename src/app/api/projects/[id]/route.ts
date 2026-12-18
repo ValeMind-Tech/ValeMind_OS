@@ -4,6 +4,8 @@ import { db } from "@/db";
 import {
   activities,
   clients,
+  companySettings,
+  contractDocuments,
   financialEntries,
   meetings,
   projectParticipants,
@@ -19,7 +21,9 @@ import {
   sanitizeProjectForVmOps,
   validateVmOpsWriteFields,
   VM_OPS_PROJECT_PATCH_ALLOWED_FIELDS,
+  VM_PMO_PROJECT_PATCH_ALLOWED_FIELDS,
 } from "@/lib/agent-policy";
+import { analyzeContractDiagnostics } from "@/lib/contract-diagnostics";
 import { projectPatchSchema } from "@/lib/validators";
 import { parseNumericInput } from "@/lib/format";
 import { logActivity } from "@/lib/activity";
@@ -42,6 +46,7 @@ export async function GET(
     method: "GET",
   });
   if (!auth.ok) return auth.response;
+
   const [project] = await db
     .select({
       id: projects.id,
@@ -61,6 +66,7 @@ export async function GET(
       githubUrl: projects.githubUrl,
       productionUrl: projects.productionUrl,
       importantLinks: projects.importantLinks,
+      contractTerms: projects.contractTerms,
       notes: projects.notes,
       createdAt: projects.createdAt,
       updatedAt: projects.updatedAt,
@@ -75,6 +81,8 @@ export async function GET(
     return NextResponse.json({ error: "Projeto não encontrado" }, { status: 404 });
   }
 
+  const skipSensitive = auth.isVmOps || auth.isVmPmo;
+
   const [
     participants,
     projectTasks,
@@ -83,6 +91,9 @@ export async function GET(
     projectMeetings,
     projectSecrets,
     projectActivities,
+    linkedContracts,
+    clientFullRows,
+    companyRows,
   ] = await Promise.all([
     db
       .select({
@@ -111,14 +122,14 @@ export async function GET(
       .leftJoin(users, eq(tasks.assigneeId, users.id))
       .where(eq(tasks.projectId, id))
       .orderBy(asc(tasks.dueDate), desc(tasks.updatedAt)),
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select()
           .from(recurringPayments)
           .where(eq(recurringPayments.projectId, id))
           .limit(1),
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -145,7 +156,7 @@ export async function GET(
       .where(eq(meetings.projectId, id))
       .orderBy(desc(meetings.meetingDate))
       .limit(10),
-    auth.isVmOps
+    skipSensitive
       ? Promise.resolve([])
       : db
           .select({
@@ -175,6 +186,38 @@ export async function GET(
       )
       .orderBy(desc(activities.createdAt))
       .limit(20),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: contractDocuments.id,
+            contractNumber: contractDocuments.contractNumber,
+            title: contractDocuments.title,
+            documentKind: contractDocuments.documentKind,
+            parentContractId: contractDocuments.parentContractId,
+            templateType: contractDocuments.templateType,
+            status: contractDocuments.status,
+            currentVersion: contractDocuments.currentVersion,
+            source: contractDocuments.source,
+            totalValue: contractDocuments.totalValue,
+            monthlyFee: contractDocuments.monthlyFee,
+            signedUrl: contractDocuments.signedUrl,
+            signedAt: contractDocuments.signedAt,
+            updatedAt: contractDocuments.updatedAt,
+          })
+          .from(contractDocuments)
+          .where(eq(contractDocuments.projectId, id))
+          .orderBy(desc(contractDocuments.updatedAt)),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(clients)
+          .where(eq(clients.id, project.clientId))
+          .limit(1),
+    auth.isVmOps
+      ? Promise.resolve([])
+      : db.select().from(companySettings).limit(1),
   ]);
 
   if (auth.isVmOps) {
@@ -191,6 +234,26 @@ export async function GET(
     );
   }
 
+  const contractDiagnostics = analyzeContractDiagnostics({
+    company: companyRows[0] ?? null,
+    client: clientFullRows[0] ?? null,
+    project,
+  });
+
+  if (auth.isVmPmo) {
+    return NextResponse.json({
+      project: {
+        ...project,
+        participants: participants.map((p) => ({ id: p.id, name: p.name })),
+      },
+      tasks: projectTasks,
+      meetings: projectMeetings,
+      contractDocuments: linkedContracts,
+      contractDiagnostics,
+      activities: projectActivities,
+    });
+  }
+
   return NextResponse.json({
     project: {
       ...project,
@@ -198,6 +261,8 @@ export async function GET(
     },
     tasks: projectTasks,
     contract: projectContract[0] ?? null,
+    contractDocuments: linkedContracts,
+    contractDiagnostics,
     financialEntries: projectFinancial,
     meetings: projectMeetings,
     secrets: projectSecrets,
@@ -241,6 +306,31 @@ export async function PATCH(
       return NextResponse.json(
         {
           error: `Campo(s) não autorizado(s) para o perfil vm_ops em projetos: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+    changedFields = fieldCheck.allowedFieldsUsed;
+  } else if (auth.isVmPmo) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_PMO_PROJECT_PATCH_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "project",
+        entityId: id,
+        action: "vm_pmo_denied",
+        description: `Tentativa bloqueada do agente vm_pmo de alterar campo(s) não autorizado(s) no projeto: ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_pmo em projetos: ${fieldCheck.disallowedFields.join(", ")}.`,
           code: "FORBIDDEN_FIELDS",
           disallowedFields: fieldCheck.disallowedFields,
         },
@@ -303,6 +393,9 @@ export async function PATCH(
             : {}),
           ...(d.importantLinks !== undefined
             ? { importantLinks: d.importantLinks }
+            : {}),
+          ...(d.contractTerms !== undefined
+            ? { contractTerms: d.contractTerms }
             : {}),
           ...(d.notes !== undefined ? { notes: d.notes } : {}),
           updatedAt: new Date(),

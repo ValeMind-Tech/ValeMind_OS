@@ -28,7 +28,7 @@ interface ApiTokenItem {
   id: string;
   name: string;
   tokenPrefix: string;
-  accessLevel: "read_write" | "read_only" | "vm_ops";
+  accessLevel: "read_write" | "read_only" | "vm_ops" | "vm_pmo";
   lastUsedAt: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
@@ -58,10 +58,16 @@ export default function ConfiguracoesPage() {
   const [city, setCity] = useState("");
   const [stateUf, setStateUf] = useState("");
   const [representativeName, setRepresentativeName] = useState("");
+  const [representativeRole, setRepresentativeRole] = useState("");
   const [representativeCpf, setRepresentativeCpf] = useState("");
+  const [representativeDocument, setRepresentativeDocument] = useState("");
   const [companyEmail, setCompanyEmail] = useState("");
   const [companyPhone, setCompanyPhone] = useState("");
   const [pixKey, setPixKey] = useState("");
+  const [bankDetails, setBankDetails] = useState("");
+  const [defaultForumCity, setDefaultForumCity] = useState("");
+  const [defaultSignaturePlatform, setDefaultSignaturePlatform] = useState("");
+  const [legalNotes, setLegalNotes] = useState("");
   const [savingCompany, setSavingCompany] = useState(false);
   const [companyFeedback, setCompanyFeedback] = useState<{
     type: "ok" | "error";
@@ -83,7 +89,7 @@ export default function ConfiguracoesPage() {
   const [loadingTokens, setLoadingTokens] = useState(true);
   const [tokenName, setTokenName] = useState("");
   const [tokenAccess, setTokenAccess] = useState<
-    "read_write" | "read_only" | "vm_ops"
+    "read_write" | "read_only" | "vm_ops" | "vm_pmo"
   >("read_write");
   const [tokenExpiry, setTokenExpiry] = useState<string>("90");
   const [creatingToken, setCreatingToken] = useState(false);
@@ -134,10 +140,16 @@ export default function ConfiguracoesPage() {
           setCity(c.city ?? "");
           setStateUf(c.state ?? "");
           setRepresentativeName(c.representativeName ?? "");
+          setRepresentativeRole(c.representativeRole ?? "");
           setRepresentativeCpf(c.representativeCpf ?? "");
+          setRepresentativeDocument(c.representativeDocument ?? "");
           setCompanyEmail(c.email ?? "");
           setCompanyPhone(c.phone ?? "");
           setPixKey(c.pixKey ?? "");
+          setBankDetails(c.bankDetails ?? "");
+          setDefaultForumCity(c.defaultForumCity ?? "");
+          setDefaultSignaturePlatform(c.defaultSignaturePlatform ?? "");
+          setLegalNotes(c.legalNotes ?? "");
         }
       }
       if (tokRes.ok) {
@@ -242,10 +254,16 @@ export default function ConfiguracoesPage() {
           city,
           state: stateUf,
           representativeName,
+          representativeRole,
           representativeCpf,
+          representativeDocument,
           email: companyEmail,
           phone: companyPhone,
           pixKey,
+          bankDetails,
+          defaultForumCity,
+          defaultSignaturePlatform,
+          legalNotes,
         }),
       });
       const data = await res.json();
@@ -421,6 +439,17 @@ export default function ConfiguracoesPage() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
+                Cargo do representante
+              </label>
+              <input
+                value={representativeRole}
+                onChange={(e) => setRepresentativeRole(e.target.value)}
+                placeholder="Ex.: Sócio-Administrador / Titular"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
                 CPF do representante
               </label>
               <input
@@ -432,12 +461,67 @@ export default function ConfiguracoesPage() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Chave PIX / Dados bancários (opcional)
+                RG / Identificação adicional (opcional)
+              </label>
+              <input
+                value={representativeDocument}
+                onChange={(e) => setRepresentativeDocument(e.target.value)}
+                placeholder="Ex.: RG 00.000.000-0 SSP/SP"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Chave PIX
               </label>
               <input
                 value={pixKey}
                 onChange={(e) => setPixKey(e.target.value)}
                 placeholder="CNPJ / E-mail / Chave PIX"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Dados bancários completos (opcional)
+              </label>
+              <input
+                value={bankDetails}
+                onChange={(e) => setBankDetails(e.target.value)}
+                placeholder="Banco, agência, conta, titular"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Foro padrão dos contratos
+              </label>
+              <input
+                value={defaultForumCity}
+                onChange={(e) => setDefaultForumCity(e.target.value)}
+                placeholder="Ex.: Guaratinguetá/SP"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Plataforma de assinatura padrão
+              </label>
+              <input
+                value={defaultSignaturePlatform}
+                onChange={(e) => setDefaultSignaturePlatform(e.target.value)}
+                placeholder="Ex.: Gov.br, Autentique ou ZapSign"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Observações jurídicas / fiscais padrão (opcional)
+              </label>
+              <input
+                value={legalNotes}
+                onChange={(e) => setLegalNotes(e.target.value)}
+                placeholder="Ex.: Emissão de NF-e de serviços vinculada à quitação de cada parcela"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -602,14 +686,19 @@ export default function ConfiguracoesPage() {
               value={tokenAccess}
               onChange={(e) =>
                 setTokenAccess(
-                  e.target.value as "read_write" | "read_only" | "vm_ops"
+                  e.target.value as
+                    | "read_write"
+                    | "read_only"
+                    | "vm_ops"
+                    | "vm_pmo"
                 )
               }
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             >
               <option value="read_write">Leitura e escrita</option>
               <option value="read_only">Somente leitura</option>
-              <option value="vm_ops">VM-OPS (Agente restrito)</option>
+              <option value="vm_ops">VM-OPS (Agente operacional)</option>
+              <option value="vm_pmo">VM-PMO (Contratos e PMO)</option>
             </select>
           </div>
           <div className="sm:col-span-2">
@@ -702,14 +791,18 @@ export default function ConfiguracoesPage() {
                               ? "bg-sky-50 text-sky-700"
                               : tok.accessLevel === "vm_ops"
                                 ? "bg-teal-50 text-teal-800"
-                                : "bg-indigo-50 text-indigo-700"
+                                : tok.accessLevel === "vm_pmo"
+                                  ? "bg-amber-50 text-amber-800"
+                                  : "bg-indigo-50 text-indigo-700"
                           }`}
                         >
                           {tok.accessLevel === "read_only"
                             ? "Somente leitura"
                             : tok.accessLevel === "vm_ops"
                               ? "VM-OPS (Restrito)"
-                              : "Leitura e escrita"}
+                              : tok.accessLevel === "vm_pmo"
+                                ? "VM-PMO (Contratos)"
+                                : "Leitura e escrita"}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 text-xs text-slate-600">

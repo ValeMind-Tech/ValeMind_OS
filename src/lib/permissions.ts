@@ -19,6 +19,8 @@ export type Permission =
   | "tasks:write"
   | "financial:read"
   | "financial:write"
+  | "contracts:read"
+  | "contracts:write"
   | "meetings:read"
   | "meetings:write"
   | "vault:read"
@@ -48,6 +50,8 @@ const ALL_PERMISSIONS: Permission[] = [
   "tasks:write",
   "financial:read",
   "financial:write",
+  "contracts:read",
+  "contracts:write",
   "meetings:read",
   "meetings:write",
   "vault:read",

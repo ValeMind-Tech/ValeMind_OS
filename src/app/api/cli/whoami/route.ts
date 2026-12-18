@@ -16,7 +16,11 @@ export async function GET() {
       user: {
         id: ctx.user.id,
         name: ctx.user.name,
-        email: ctx.token?.accessLevel === "vm_ops" ? undefined : ctx.user.email,
+        email:
+          ctx.token?.accessLevel === "vm_ops" ||
+          ctx.token?.accessLevel === "vm_pmo"
+            ? undefined
+            : ctx.user.email,
         role: ctx.user.role,
       },
       token: ctx.token,

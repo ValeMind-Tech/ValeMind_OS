@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
   apiTokenAccessEnum,
+  clientPersonTypeEnum,
+  clientRegistrationStatusEnum,
   clientStatusEnum,
   contractDocStatusEnum,
+  contractDocumentKindEnum,
   contractIpModeEnum,
   contractTemplateTypeEnum,
   credentialTypeEnum,
@@ -158,18 +161,51 @@ export const clientInputSchema = z.object({
   phone: optionalString,
   website: optionalString,
   instagram: optionalString,
+  personType: z.enum(clientPersonTypeEnum.enumValues).optional().default("pj"),
   legalName: optionalString,
+  tradeName: optionalString,
   document: optionalString,
   address: optionalString,
   representativeName: optionalString,
+  representativeRole: optionalString,
   representativeCpf: optionalString,
+  representativeDocument: optionalString,
+  officialEmail: optionalString,
+  registrationStatus: z
+    .enum(clientRegistrationStatusEnum.enumValues)
+    .optional()
+    .default("pendente"),
+  registrationNotes: optionalString,
   ownerId: optionalUuid,
   status: z.enum(clientStatusEnum.enumValues).default("ativo"),
   importantLinks: z.array(importantLinkSchema).optional().default([]),
   notes: optionalString,
 });
 
-export const clientPatchSchema = clientInputSchema.partial();
+export const clientPatchSchema = z.object({
+  name: z.string().trim().min(1, "Nome do cliente é obrigatório").optional(),
+  company: z.string().trim().min(1, "Empresa é obrigatória").optional(),
+  email: patchOptionalString,
+  phone: patchOptionalString,
+  website: patchOptionalString,
+  instagram: patchOptionalString,
+  personType: z.enum(clientPersonTypeEnum.enumValues).optional(),
+  legalName: patchOptionalString,
+  tradeName: patchOptionalString,
+  document: patchOptionalString,
+  address: patchOptionalString,
+  representativeName: patchOptionalString,
+  representativeRole: patchOptionalString,
+  representativeCpf: patchOptionalString,
+  representativeDocument: patchOptionalString,
+  officialEmail: patchOptionalString,
+  registrationStatus: z.enum(clientRegistrationStatusEnum.enumValues).optional(),
+  registrationNotes: patchOptionalString,
+  ownerId: patchOptionalUuid,
+  status: z.enum(clientStatusEnum.enumValues).optional(),
+  importantLinks: z.array(importantLinkSchema).optional(),
+  notes: patchOptionalString,
+});
 
 export const contactInputSchema = z.object({
   name: z.string().trim().min(1, "Nome do contato é obrigatório"),
@@ -185,6 +221,95 @@ export const inlineClientSchema = z.object({
   name: optionalString,
   email: optionalString,
   phone: optionalString,
+});
+
+export const projectInstallmentSchema = z.object({
+  id: z.string().trim().optional(),
+  label: z.string().trim().min(1, "Informe a descrição da parcela"),
+  mode: z.enum(["percent", "fixed"]).default("percent"),
+  percentage: z
+    .union([z.number(), z.string()])
+    .optional()
+    .nullable()
+    .transform((v) =>
+      v === null || v === undefined || v === "" ? null : Number(v)
+    ),
+  amount: z
+    .union([z.number(), z.string()])
+    .optional()
+    .nullable()
+    .transform((v) =>
+      v === null || v === undefined || v === "" ? null : Number(v)
+    ),
+  milestone: optionalString,
+  dueDate: optionalString,
+  status: z.enum(["previsto", "faturado", "pago"]).optional().default("previsto"),
+});
+
+export const projectDeliverableSchema = z.object({
+  code: optionalString,
+  title: z.string().trim().min(1, "Informe o título do entregável"),
+  description: optionalString,
+  acceptanceCriteria: optionalString,
+  dueDate: optionalString,
+});
+
+export const projectTapSchema = z.object({
+  version: optionalString,
+  status: z.enum(["rascunho", "revisao", "aprovado"]).optional().default("rascunho"),
+  objectives: optionalString,
+  assumptions: optionalString,
+  risks: optionalString,
+  approvedBy: optionalString,
+  approvedAt: optionalString,
+  content: optionalString,
+});
+
+export const projectContractTermsSchema = z.object({
+  scopeSummary: optionalString,
+  exclusions: z.array(z.string().trim().min(1)).optional().default([]),
+  deliverables: z.array(projectDeliverableSchema).optional().default([]),
+  installments: z.array(projectInstallmentSchema).optional().default([]),
+  paymentMethod: optionalString,
+  dueDay: z.coerce.number().int().min(1).max(31).optional().nullable(),
+  maintenance: z
+    .object({
+      enabled: z.boolean().optional().default(false),
+      monthlyFee: z
+        .union([z.number(), z.string()])
+        .optional()
+        .nullable()
+        .transform((v) =>
+          v === null || v === undefined || v === "" ? null : Number(v)
+        ),
+      durationMonths: z
+        .union([z.number(), z.string()])
+        .optional()
+        .nullable()
+        .transform((v) =>
+          v === null || v === undefined || v === "" ? null : Math.round(Number(v))
+        ),
+      startCondition: optionalString,
+      postPhaseModel: optionalString,
+      slaSummary: optionalString,
+    })
+    .optional()
+    .nullable(),
+  infrastructure: z
+    .object({
+      includedInMonthly: z.boolean().optional().default(false),
+      summary: optionalString,
+      thirdPartyCosts: optionalString,
+      transitionTerms: optionalString,
+    })
+    .optional()
+    .nullable(),
+  ipMode: z.enum(contractIpModeEnum.enumValues).optional().nullable(),
+  ipNotes: optionalString,
+  specialConditions: optionalString,
+  acceptanceCriteria: optionalString,
+  approverName: optionalString,
+  tap: projectTapSchema.optional().nullable(),
 });
 
 export const projectInputSchema = z
@@ -205,6 +330,7 @@ export const projectInputSchema = z
     githubUrl: optionalString,
     productionUrl: optionalString,
     importantLinks: z.array(importantLinkSchema).optional().default([]),
+    contractTerms: projectContractTermsSchema.optional().nullable(),
     notes: optionalString,
   })
   .refine((data) => Boolean(data.clientId || data.newClient?.company), {
@@ -228,6 +354,7 @@ export const projectPatchSchema = z.object({
   githubUrl: patchOptionalString,
   productionUrl: patchOptionalString,
   importantLinks: z.array(importantLinkSchema).optional(),
+  contractTerms: projectContractTermsSchema.optional().nullable(),
   notes: patchOptionalString,
 });
 
@@ -530,17 +657,41 @@ export const companySettingsSchema = z.object({
   city: optionalString,
   state: optionalString,
   representativeName: optionalString,
+  representativeRole: optionalString,
   representativeCpf: optionalString,
+  representativeDocument: optionalString,
   email: optionalString,
   phone: optionalString,
   pixKey: optionalString,
+  bankDetails: optionalString,
+  defaultForumCity: optionalString,
+  defaultSignaturePlatform: optionalString,
+  legalNotes: optionalString,
+});
+
+export const contractAttachmentSchema = z.object({
+  id: z.string().trim().optional(),
+  label: z.string().trim().min(1, "Informe o nome do anexo"),
+  kind: z
+    .enum(["anexo", "auditoria", "assinado", "tap", "outro"])
+    .default("anexo"),
+  url: z.string().trim().min(1, "Informe a URL ou referência do anexo"),
+  notes: optionalString,
+  versionRef: optionalString,
+  addedAt: z.string().optional(),
 });
 
 export const contractDocumentSchema = z.object({
   title: z.string().trim().min(1, "Título do contrato é obrigatório"),
+  documentKind: z
+    .enum(contractDocumentKindEnum.enumValues)
+    .optional()
+    .default("contrato"),
+  parentContractId: optionalUuid,
   templateType: z
     .enum(contractTemplateTypeEnum.enumValues)
     .default("desenvolvimento_manutencao"),
+  source: z.enum(["template", "manual", "openbot"]).optional().default("template"),
   clientId: z.string().uuid("Selecione um cliente válido"),
   projectId: optionalUuid,
   status: z.enum(contractDocStatusEnum.enumValues).default("rascunho"),
@@ -552,11 +703,51 @@ export const contractDocumentSchema = z.object({
   startDate: optionalString,
   dueDate: optionalString,
   ipMode: z.enum(contractIpModeEnum.enumValues).default("cessao_apos_quitacao"),
-  content: z.string().trim().min(20, "Conteúdo do contrato é obrigatório"),
+  autoGenerate: z.boolean().optional().default(false),
+  content: z.string().optional().default(""),
+  attachments: z.array(contractAttachmentSchema).optional().default([]),
+  internalAuditNotes: optionalString,
+  signatureProvider: optionalString,
   signedUrl: optionalString,
+  versionLabel: optionalString,
+  changeSummary: optionalString,
 });
 
-export const contractDocumentPatchSchema = contractDocumentSchema.partial();
+export const contractDocumentPatchSchema = z.object({
+  title: z.string().trim().min(1, "Título do contrato é obrigatório").optional(),
+  documentKind: z.enum(contractDocumentKindEnum.enumValues).optional(),
+  parentContractId: patchOptionalUuid,
+  templateType: z.enum(contractTemplateTypeEnum.enumValues).optional(),
+  source: z.enum(["template", "manual", "openbot"]).optional(),
+  clientId: z.string().uuid("Selecione um cliente válido").optional(),
+  projectId: patchOptionalUuid,
+  status: z.enum(contractDocStatusEnum.enumValues).optional(),
+  totalValue: z.union([z.string(), z.number()]).optional().nullable(),
+  setupValue: z.union([z.string(), z.number()]).optional().nullable(),
+  monthlyFee: z.union([z.string(), z.number()]).optional().nullable(),
+  dueDay: z.coerce.number().int().min(1).max(31).optional(),
+  paymentMethod: patchOptionalString,
+  startDate: patchOptionalString,
+  dueDate: patchOptionalString,
+  ipMode: z.enum(contractIpModeEnum.enumValues).optional(),
+  content: z.string().min(20, "Conteúdo do contrato é obrigatório").optional(),
+  attachments: z.array(contractAttachmentSchema).optional(),
+  internalAuditNotes: patchOptionalString,
+  signatureProvider: patchOptionalString,
+  signedUrl: patchOptionalString,
+  createVersion: z.boolean().optional(),
+  versionLabel: patchOptionalString,
+  changeSummary: patchOptionalString,
+});
+
+export const contractVersionCreateSchema = z.object({
+  content: z.string().trim().min(20, "Conteúdo da versão é obrigatório"),
+  label: optionalString,
+  source: z.enum(["template", "manual", "openbot"]).optional().default("manual"),
+  changeSummary: optionalString,
+  internalAuditNotes: optionalString,
+  attachments: z.array(contractAttachmentSchema).optional(),
+});
 
 export const deletionApprovalInputSchema = z.object({
   entityType: z.enum(deletionApprovalEntityEnum.enumValues),

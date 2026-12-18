@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:security": "tsx --test tests/vm-ops-permissions.test.ts",
+    "test:contracts": "tsx --test tests/contract-management.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",

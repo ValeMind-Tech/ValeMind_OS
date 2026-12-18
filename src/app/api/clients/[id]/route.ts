@@ -5,6 +5,7 @@ import {
   activities,
   clients,
   contacts,
+  contractDocuments,
   financialEntries,
   leads,
   meetings,
@@ -12,7 +13,11 @@ import {
   users,
 } from "@/db/schema";
 import { requireApiAuth } from "@/lib/auth";
-import { sanitizeClientDetailForVmOps } from "@/lib/agent-policy";
+import {
+  sanitizeClientDetailForVmOps,
+  validateVmOpsWriteFields,
+  VM_PMO_CLIENT_PATCH_ALLOWED_FIELDS,
+} from "@/lib/agent-policy";
 import { clientPatchSchema } from "@/lib/validators";
 import { logActivity } from "@/lib/activity";
 import {
@@ -33,6 +38,7 @@ export async function GET(
     method: "GET",
   });
   if (!auth.ok) return auth.response;
+
   const [client] = await db
     .select({
       id: clients.id,
@@ -42,11 +48,19 @@ export async function GET(
       phone: clients.phone,
       website: clients.website,
       instagram: clients.instagram,
+      personType: clients.personType,
       legalName: clients.legalName,
+      tradeName: clients.tradeName,
       document: clients.document,
       address: clients.address,
       representativeName: clients.representativeName,
+      representativeRole: clients.representativeRole,
       representativeCpf: clients.representativeCpf,
+      representativeDocument: clients.representativeDocument,
+      officialEmail: clients.officialEmail,
+      registrationStatus: clients.registrationStatus,
+      registrationCheckedAt: clients.registrationCheckedAt,
+      registrationNotes: clients.registrationNotes,
       ownerId: clients.ownerId,
       ownerName: users.name,
       status: clients.status,
@@ -111,6 +125,7 @@ export async function GET(
     clientContacts,
     clientProjects,
     clientMeetings,
+    clientContracts,
     clientFinancial,
     originLeads,
     clientActivities,
@@ -132,6 +147,7 @@ export async function GET(
         nextDelivery: projects.nextDelivery,
         soldValue: projects.soldValue,
         monthlyFee: projects.monthlyFee,
+        contractTerms: projects.contractTerms,
         githubUrl: projects.githubUrl,
         productionUrl: projects.productionUrl,
         updatedAt: projects.updatedAt,
@@ -154,26 +170,47 @@ export async function GET(
       .limit(10),
     db
       .select({
-        id: financialEntries.id,
-        description: financialEntries.description,
-        amount: financialEntries.amount,
-        dueDate: financialEntries.dueDate,
-        status: financialEntries.status,
-        entryType: financialEntries.entryType,
+        id: contractDocuments.id,
+        contractNumber: contractDocuments.contractNumber,
+        title: contractDocuments.title,
+        documentKind: contractDocuments.documentKind,
+        status: contractDocuments.status,
+        currentVersion: contractDocuments.currentVersion,
+        totalValue: contractDocuments.totalValue,
+        monthlyFee: contractDocuments.monthlyFee,
+        projectId: contractDocuments.projectId,
+        signedAt: contractDocuments.signedAt,
+        updatedAt: contractDocuments.updatedAt,
       })
-      .from(financialEntries)
-      .where(eq(financialEntries.clientId, id))
-      .orderBy(asc(financialEntries.dueDate))
-      .limit(15),
-    db
-      .select({
-        id: leads.id,
-        company: leads.company,
-        source: leads.source,
-        convertedAt: leads.convertedAt,
-      })
-      .from(leads)
-      .where(eq(leads.convertedClientId, id)),
+      .from(contractDocuments)
+      .where(eq(contractDocuments.clientId, id))
+      .orderBy(desc(contractDocuments.updatedAt)),
+    auth.isVmPmo
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: financialEntries.id,
+            description: financialEntries.description,
+            amount: financialEntries.amount,
+            dueDate: financialEntries.dueDate,
+            status: financialEntries.status,
+            entryType: financialEntries.entryType,
+          })
+          .from(financialEntries)
+          .where(eq(financialEntries.clientId, id))
+          .orderBy(asc(financialEntries.dueDate))
+          .limit(15),
+    auth.isVmPmo
+      ? Promise.resolve([])
+      : db
+          .select({
+            id: leads.id,
+            company: leads.company,
+            source: leads.source,
+            convertedAt: leads.convertedAt,
+          })
+          .from(leads)
+          .where(eq(leads.convertedClientId, id)),
     db
       .select({
         id: activities.id,
@@ -191,11 +228,23 @@ export async function GET(
       .limit(20),
   ]);
 
+  if (auth.isVmPmo) {
+    return NextResponse.json({
+      client,
+      contacts: clientContacts,
+      projects: clientProjects,
+      meetings: clientMeetings,
+      contracts: clientContracts,
+      activities: clientActivities,
+    });
+  }
+
   return NextResponse.json({
     client,
     contacts: clientContacts,
     projects: clientProjects,
     meetings: clientMeetings,
+    contracts: clientContracts,
     financialEntries: clientFinancial,
     originLeads,
     activities: clientActivities,
@@ -219,6 +268,40 @@ export async function PATCH(
   const parsedBody = await parseJsonBody(request);
   if (!parsedBody.ok) return parsedBody.response;
 
+  let changedFields: string[] = [];
+  if (auth.isVmPmo) {
+    const fieldCheck = validateVmOpsWriteFields(
+      parsedBody.data,
+      VM_PMO_CLIENT_PATCH_ALLOWED_FIELDS
+    );
+    if (!fieldCheck.allowed) {
+      await logActivity({
+        userId: authUser.id,
+        actor: auth.ctx,
+        entityType: "client",
+        entityId: id,
+        action: "vm_pmo_denied",
+        description: `Tentativa bloqueada do agente vm_pmo de alterar campo(s) não contratual(is) no cliente: ${fieldCheck.disallowedFields.join(", ")}.`,
+        metadata: { disallowedFields: fieldCheck.disallowedFields },
+      });
+      return NextResponse.json(
+        {
+          error: `Campo(s) não autorizado(s) para o perfil vm_pmo em clientes: ${fieldCheck.disallowedFields.join(", ")}.`,
+          code: "FORBIDDEN_FIELDS",
+          disallowedFields: fieldCheck.disallowedFields,
+        },
+        { status: 403 }
+      );
+    }
+    changedFields = fieldCheck.allowedFieldsUsed;
+  } else if (
+    parsedBody.data &&
+    typeof parsedBody.data === "object" &&
+    !Array.isArray(parsedBody.data)
+  ) {
+    changedFields = Object.keys(parsedBody.data as Record<string, unknown>);
+  }
+
   try {
     const parsed = clientPatchSchema.safeParse(parsedBody.data);
     if (!parsed.success) {
@@ -238,14 +321,35 @@ export async function PATCH(
         ...(d.phone !== undefined ? { phone: d.phone } : {}),
         ...(d.website !== undefined ? { website: d.website } : {}),
         ...(d.instagram !== undefined ? { instagram: d.instagram } : {}),
+        ...(d.personType !== undefined ? { personType: d.personType } : {}),
         ...(d.legalName !== undefined ? { legalName: d.legalName } : {}),
+        ...(d.tradeName !== undefined ? { tradeName: d.tradeName } : {}),
         ...(d.document !== undefined ? { document: d.document } : {}),
         ...(d.address !== undefined ? { address: d.address } : {}),
         ...(d.representativeName !== undefined
           ? { representativeName: d.representativeName }
           : {}),
+        ...(d.representativeRole !== undefined
+          ? { representativeRole: d.representativeRole }
+          : {}),
         ...(d.representativeCpf !== undefined
           ? { representativeCpf: d.representativeCpf }
+          : {}),
+        ...(d.representativeDocument !== undefined
+          ? { representativeDocument: d.representativeDocument }
+          : {}),
+        ...(d.officialEmail !== undefined
+          ? { officialEmail: d.officialEmail }
+          : {}),
+        ...(d.registrationStatus !== undefined
+          ? {
+              registrationStatus: d.registrationStatus,
+              registrationCheckedAt:
+                d.registrationStatus === "conferido" ? new Date() : null,
+            }
+          : {}),
+        ...(d.registrationNotes !== undefined
+          ? { registrationNotes: d.registrationNotes }
           : {}),
         ...(d.ownerId !== undefined ? { ownerId: d.ownerId } : {}),
         ...(d.status !== undefined ? { status: d.status } : {}),
@@ -267,10 +371,12 @@ export async function PATCH(
 
     await logActivity({
       userId: authUser.id,
+      actor: auth.ctx,
       entityType: "client",
       entityId: updated.id,
       action: "client_updated",
-      description: `Dados do cliente "${updated.company}" atualizados.`,
+      description: `Dados do cliente "${updated.company}" atualizados${changedFields.length ? ` (${changedFields.join(", ")})` : ""}.`,
+      metadata: { changedFields },
     });
 
     return NextResponse.json({ client: updated });

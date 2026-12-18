@@ -129,6 +129,157 @@ export const VM_OPS_ROUTE_ALLOWLIST: readonly VmOpsRouteRule[] = [
 ];
 
 /**
+ * Política DEFAULT-DENY para o perfil `vm_pmo` (Equipe PMO / Gestão Contratual no OpenBot).
+ * Permite consultas cadastrais, condições comerciais do projeto, diagnósticos e criação/edição
+ * de minutas contratuais, mantendo bloqueados financeiro, cofre, tokens e exclusões.
+ */
+export const VM_PMO_ROUTE_ALLOWLIST: readonly VmOpsRouteRule[] = [
+  {
+    id: "whoami",
+    method: "GET",
+    pattern: /^\/api\/cli\/whoami$/,
+    description: "Consultar identidade e capacidades do token vm_pmo",
+  },
+  {
+    id: "users_list",
+    method: "GET",
+    pattern: /^\/api\/users$/,
+    description: "Listar usuários mínimos da equipe",
+  },
+  {
+    id: "company_get",
+    method: "GET",
+    pattern: /^\/api\/company$/,
+    description: "Ler dados jurídicos da contratada (ValeMind)",
+  },
+  {
+    id: "clients_list",
+    method: "GET",
+    pattern: /^\/api\/clients$/,
+    description: "Consultar cadastro e dados contratuais de clientes",
+  },
+  {
+    id: "clients_get",
+    method: "GET",
+    pattern: new RegExp(`^/api/clients/${UUID_SEGMENT}$`, "i"),
+    description: "Consultar ficha cadastral e contratual completa de um cliente",
+  },
+  {
+    id: "clients_patch_contractual",
+    method: "PATCH",
+    pattern: new RegExp(`^/api/clients/${UUID_SEGMENT}$`, "i"),
+    description: "Atualizar campos contratuais e conferência cadastral do cliente",
+  },
+  {
+    id: "projects_list",
+    method: "GET",
+    pattern: /^\/api\/projects$/,
+    description: "Listar projetos e condições comerciais/contratuais",
+  },
+  {
+    id: "projects_get",
+    method: "GET",
+    pattern: new RegExp(`^/api/projects/${UUID_SEGMENT}$`, "i"),
+    description: "Ler projeto, escopo, parcelamento, TAP e contratos vinculados (sem cofre/financeiro)",
+  },
+  {
+    id: "projects_patch_contractual",
+    method: "PATCH",
+    pattern: new RegExp(`^/api/projects/${UUID_SEGMENT}$`, "i"),
+    description: "Atualizar escopo, condições comerciais estruturadas e TAP do projeto",
+  },
+  {
+    id: "contracts_list",
+    method: "GET",
+    pattern: /^\/api\/contracts$/,
+    description: "Listar contratos, aditivos, anexos e TAPs",
+  },
+  {
+    id: "contracts_create",
+    method: "POST",
+    pattern: /^\/api\/contracts$/,
+    description: "Criar minuta contratual, aditivo ou TAP (em rascunho/revisão)",
+  },
+  {
+    id: "contracts_get",
+    method: "GET",
+    pattern: new RegExp(`^/api/contracts/${UUID_SEGMENT}$`, "i"),
+    description: "Ler minuta contratual, versões, snapshot e diagnóstico de pendências",
+  },
+  {
+    id: "contracts_patch",
+    method: "PATCH",
+    pattern: new RegExp(`^/api/contracts/${UUID_SEGMENT}$`, "i"),
+    description: "Editar minuta não assinada, anexos e auditoria interna (bloqueado se assinado)",
+  },
+  {
+    id: "contracts_versions_list",
+    method: "GET",
+    pattern: new RegExp(`^/api/contracts/${UUID_SEGMENT}/versions$`, "i"),
+    description: "Listar histórico de versões e snapshots preservados do contrato",
+  },
+  {
+    id: "contracts_versions_create",
+    method: "POST",
+    pattern: new RegExp(`^/api/contracts/${UUID_SEGMENT}/versions$`, "i"),
+    description: "Registrar nova versão de minuta contratual não assinada",
+  },
+  {
+    id: "proposals_list",
+    method: "GET",
+    pattern: /^\/api\/proposals$/,
+    description: "Consultar propostas comerciais (somente leitura) para conferência de divergências",
+  },
+  {
+    id: "meetings_list",
+    method: "GET",
+    pattern: /^\/api\/meetings$/,
+    description: "Consultar atas de reuniões (somente leitura)",
+  },
+  {
+    id: "meetings_get",
+    method: "GET",
+    pattern: new RegExp(`^/api/meetings/${UUID_SEGMENT}$`, "i"),
+    description: "Ler ata de reunião específica (somente leitura)",
+  },
+  {
+    id: "search_pmo",
+    method: "GET",
+    pattern: /^\/api\/search$/,
+    description: "Busca filtrada para clientes, projetos, reuniões e contratos (sem cofre/leads)",
+  },
+];
+
+export const VM_PMO_CLIENT_PATCH_ALLOWED_FIELDS = new Set<string>([
+  "personType",
+  "legalName",
+  "tradeName",
+  "document",
+  "address",
+  "representativeName",
+  "representativeRole",
+  "representativeCpf",
+  "representativeDocument",
+  "officialEmail",
+  "registrationStatus",
+  "registrationNotes",
+]);
+
+export const VM_PMO_PROJECT_PATCH_ALLOWED_FIELDS = new Set<string>([
+  "description",
+  "startDate",
+  "dueDate",
+  "soldValue",
+  "monthlyFee",
+  "contractTerms",
+]);
+
+export const VM_PMO_ALLOWED_CONTRACT_STATUSES = new Set<string>([
+  "rascunho",
+  "revisao",
+]);
+
+/**
  * Campos expressamente autorizados para escrita pelo perfil `vm_ops`.
  * Qualquer campo fora destas listas resulta em HTTP 403.
  */
@@ -216,6 +367,36 @@ export function evaluateVmOpsRouteAccess(
   return {
     allowed: false,
     reason: `Operação ${normalizedMethod} ${normalizedPath} não autorizada para o perfil vm_ops.`,
+  };
+}
+
+export function evaluateVmPmoRouteAccess(
+  pathname: string | null | undefined,
+  method: string | null | undefined
+): RoutePolicyDecision {
+  if (!pathname || !method) {
+    return {
+      allowed: false,
+      reason: "Contexto de rota/método ausente para validar perfil vm_pmo.",
+    };
+  }
+
+  const normalizedPath = normalizeApiPathname(pathname);
+  const normalizedMethod = method.toUpperCase();
+
+  for (const rule of VM_PMO_ROUTE_ALLOWLIST) {
+    if (rule.method === normalizedMethod && rule.pattern.test(normalizedPath)) {
+      return {
+        allowed: true,
+        ruleId: rule.id,
+        requiresDeletionApproval: false,
+      };
+    }
+  }
+
+  return {
+    allowed: false,
+    reason: `Operação ${normalizedMethod} ${normalizedPath} não autorizada para o perfil vm_pmo.`,
   };
 }
 
@@ -441,6 +622,28 @@ export function sanitizeSearchForVmOps<
     projects: payload.projects,
     tasks: payload.tasks,
     meetings: payload.meetings.map((m) => sanitizeMeetingForVmOps(m)),
+    contracts: [],
+    secrets: [],
+    contacts: [],
+  };
+}
+
+export function sanitizeSearchForVmPmo<
+  T extends {
+    clients: unknown[];
+    projects: unknown[];
+    meetings: Array<Record<string, unknown>>;
+    contracts?: unknown[];
+  },
+>(payload: T) {
+  return {
+    leads: [],
+    proposals: [],
+    clients: payload.clients,
+    projects: payload.projects,
+    tasks: [],
+    meetings: payload.meetings.map((m) => sanitizeMeetingForVmOps(m)),
+    contracts: payload.contracts ?? [],
     secrets: [],
     contacts: [],
   };
@@ -463,7 +666,9 @@ export function formatActorTag(actor?: ActivityActorMeta | null): string {
   const label =
     actor.token.accessLevel === "vm_ops"
       ? "Agente vm_ops"
-      : `CLI ${actor.token.accessLevel}`;
+      : actor.token.accessLevel === "vm_pmo"
+        ? "Agente vm_pmo"
+        : `CLI ${actor.token.accessLevel}`;
   return `[${label}: ${actor.token.name} (${actor.token.prefix}…)] `;
 }
 
@@ -481,6 +686,21 @@ export function getTokenCapabilitiesSummary(accessLevel: ApiTokenAccess) {
       allowedProjectWriteFields: Array.from(VM_OPS_PROJECT_PATCH_ALLOWED_FIELDS),
       allowedTaskWriteFields: Array.from(VM_OPS_TASK_WRITE_ALLOWED_FIELDS),
       allowedMeetingWriteFields: Array.from(VM_OPS_MEETING_WRITE_ALLOWED_FIELDS),
+    };
+  }
+  if (accessLevel === "vm_pmo") {
+    return {
+      profile: "vm_pmo",
+      defaultDeny: true,
+      allowedOperations: VM_PMO_ROUTE_ALLOWLIST.map((r) => ({
+        id: r.id,
+        method: r.method,
+        requiresDeletionApproval: false,
+        description: r.description,
+      })),
+      allowedClientWriteFields: Array.from(VM_PMO_CLIENT_PATCH_ALLOWED_FIELDS),
+      allowedProjectWriteFields: Array.from(VM_PMO_PROJECT_PATCH_ALLOWED_FIELDS),
+      allowedContractStatuses: Array.from(VM_PMO_ALLOWED_CONTRACT_STATUSES),
     };
   }
   if (accessLevel === "read_only") {
