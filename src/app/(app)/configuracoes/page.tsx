@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeft,
   Building2,
   Check,
   CheckCircle2,
@@ -73,6 +75,29 @@ export default function ConfiguracoesPage() {
     type: "ok" | "error";
     text: string;
   } | null>(null);
+  const [highlightedField, setHighlightedField] = useState<string | null>(null);
+  const [returnToContract, setReturnToContract] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const field = sp.get("field");
+    const ret = sp.get("returnTo");
+    if (ret && ret.startsWith("/")) setReturnToContract(ret);
+    if (field) {
+      setHighlightedField(field);
+      const timer = setTimeout(() => {
+        const el = document.querySelector<HTMLElement>(
+          `[data-company-field="${field}"]`
+        );
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.focus();
+        }
+      }, 250);
+      return () => clearTimeout(timer);
+    }
+  }, []);
 
   // Password form
   const [currentPassword, setCurrentPassword] = useState("");
@@ -329,6 +354,15 @@ export default function ConfiguracoesPage() {
   return (
     <div className="space-y-6">
       <div>
+        {returnToContract ? (
+          <Link
+            href={returnToContract}
+            className="mb-2 inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-[#F0FDFA] px-3 py-1.5 text-xs font-semibold text-[#0F766E] hover:bg-teal-100/70"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Voltar para o contrato
+          </Link>
+        ) : null}
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">
           Configurações
         </h1>
@@ -358,11 +392,12 @@ export default function ConfiguracoesPage() {
                 Razão Social (MEI / CNPJ) *
               </label>
               <input
+                data-company-field="legalName"
                 required
                 value={legalName}
                 onChange={(e) => setLegalName(e.target.value)}
                 placeholder="Ex.: 00.000.000 BRIAN HENRIQUE..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "legalName" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
             <div>
@@ -382,10 +417,11 @@ export default function ConfiguracoesPage() {
                 CNPJ
               </label>
               <input
+                data-company-field="cnpj"
                 value={cnpj}
                 onChange={(e) => setCnpj(e.target.value)}
                 placeholder="00.000.000/0001-00"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "cnpj" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
 
@@ -394,10 +430,11 @@ export default function ConfiguracoesPage() {
                 Endereço completo
               </label>
               <input
+                data-company-field="address"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Rua, nº, bairro, CEP"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "address" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -431,10 +468,11 @@ export default function ConfiguracoesPage() {
                 Representante legal
               </label>
               <input
+                data-company-field="representativeName"
                 value={representativeName}
                 onChange={(e) => setRepresentativeName(e.target.value)}
                 placeholder="Nome completo"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "representativeName" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
             <div>
@@ -453,10 +491,11 @@ export default function ConfiguracoesPage() {
                 CPF do representante
               </label>
               <input
+                data-company-field="representativeCpf"
                 value={representativeCpf}
                 onChange={(e) => setRepresentativeCpf(e.target.value)}
                 placeholder="000.000.000-00"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "representativeCpf" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
             <div>
@@ -475,10 +514,11 @@ export default function ConfiguracoesPage() {
                 Chave PIX
               </label>
               <input
+                data-company-field="pixKey"
                 value={pixKey}
                 onChange={(e) => setPixKey(e.target.value)}
                 placeholder="CNPJ / E-mail / Chave PIX"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className={`w-full rounded-xl border px-3 py-2 text-sm focus:border-teal-600 focus:outline-none ${highlightedField === "pixKey" ? "border-teal-600 ring-2 ring-teal-500/25" : "border-slate-200"}`}
               />
             </div>
             <div>

@@ -49,6 +49,7 @@ interface ClientFormModalProps {
   onSaved: () => void;
   users: SimpleUser[];
   initialClient?: ClientFormData | null;
+  focusField?: string | null;
 }
 
 export function ClientFormModal({
@@ -57,6 +58,7 @@ export function ClientFormModal({
   onSaved,
   users,
   initialClient,
+  focusField,
 }: ClientFormModalProps) {
   const isEditing = Boolean(initialClient);
   const [company, setCompany] = useState("");
@@ -84,6 +86,20 @@ export function ClientFormModal({
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !focusField) return;
+    const timer = setTimeout(() => {
+      const target = window.document.querySelector<HTMLElement>(
+        `[data-client-field="${focusField}"]`
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.focus();
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [open, focusField]);
 
   useEffect(() => {
     if (!open) return;
@@ -338,6 +354,7 @@ export function ClientFormModal({
               </p>
             </div>
             <select
+              data-client-field="registrationStatus"
               value={registrationStatus}
               onChange={(e) =>
                 setRegistrationStatus(
@@ -378,6 +395,7 @@ export function ClientFormModal({
                 {isPj ? "CNPJ" : "CPF"}
               </label>
               <input
+                data-client-field="document"
                 value={document}
                 onChange={(e) => setDocument(e.target.value)}
                 placeholder={isPj ? "00.000.000/0001-00" : "000.000.000-00"}
@@ -390,6 +408,7 @@ export function ClientFormModal({
                 {isPj ? "Razão Social" : "Nome civil completo"}
               </label>
               <input
+                data-client-field="legalName"
                 value={legalName}
                 onChange={(e) => setLegalName(e.target.value)}
                 placeholder={
@@ -415,6 +434,7 @@ export function ClientFormModal({
                 Endereço completo (sede ou domicílio)
               </label>
               <input
+                data-client-field="address"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Rua, nº, complemento, bairro, cidade/UF, CEP"
@@ -427,6 +447,7 @@ export function ClientFormModal({
                 E-mail oficial (notificações e assinatura)
               </label>
               <input
+                data-client-field="officialEmail"
                 type="email"
                 value={officialEmail}
                 onChange={(e) => setOfficialEmail(e.target.value)}
@@ -439,6 +460,7 @@ export function ClientFormModal({
                 Representante legal (quem assina)
               </label>
               <input
+                data-client-field="representativeName"
                 value={representativeName}
                 onChange={(e) => setRepresentativeName(e.target.value)}
                 placeholder="Nome completo do signatário"
@@ -451,6 +473,7 @@ export function ClientFormModal({
                 Cargo do representante
               </label>
               <input
+                data-client-field="representativeRole"
                 value={representativeRole}
                 onChange={(e) => setRepresentativeRole(e.target.value)}
                 placeholder="Ex.: Sócio-Administrador, Proprietário"
@@ -462,6 +485,7 @@ export function ClientFormModal({
                 CPF do representante
               </label>
               <input
+                data-client-field="representativeCpf"
                 value={representativeCpf}
                 onChange={(e) => setRepresentativeCpf(e.target.value)}
                 placeholder="000.000.000-00"

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
   Download,
@@ -175,6 +176,81 @@ export default function ContratoDetailPage() {
     useState<ContractAttachment | null>(null);
   const [printAttachment, setPrintAttachment] =
     useState<ContractAttachment | null>(null);
+  const [activeJumpBanner, setActiveJumpBanner] = useState<{
+    line: number;
+    token: string;
+  } | null>(null);
+  const editorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingJumpRef = useRef<{ line: number; token: string } | null>(null);
+
+  useEffect(() => {
+    if (!editing || activeTab !== "document" || !pendingJumpRef.current) return;
+    const { line, token } = pendingJumpRef.current;
+    pendingJumpRef.current = null;
+    const timer = setTimeout(() => {
+      const el = editorTextareaRef.current;
+      if (!el) return;
+      const lines = el.value.split("\n");
+      let offset = 0;
+      const targetLineIdx = Math.max(0, Math.min(lines.length - 1, line - 1));
+      for (let i = 0; i < targetLineIdx; i++) {
+        offset += (lines[i]?.length ?? 0) + 1;
+      }
+      const lineStr = lines[targetLineIdx] ?? "";
+      const inLineIdx = lineStr.indexOf(token);
+      let start = inLineIdx >= 0 ? offset + inLineIdx : el.value.indexOf(token);
+      if (start < 0) start = offset;
+      const end = start + token.length;
+
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+      el.setSelectionRange(start, end);
+      // Posiciona o scroll interno do textarea próximo à linha alvo
+      const approxLineHeight = 19.5;
+      el.scrollTop = Math.max(0, (targetLineIdx - 5) * approxLineHeight);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [editing, activeTab, draftContent]);
+
+  function jumpToPlaceholder(line: number, token: string) {
+    if (!contract || contract.status === "assinado") return;
+    setSelectedVersionNum(contract.currentVersion);
+    if (!editing) {
+      setDraftContent(contract.content);
+    }
+    pendingJumpRef.current = { line, token };
+    setActiveJumpBanner({ line, token });
+    setActiveTab("document");
+    setEditing(true);
+  }
+
+  function getDiagnosticIssueHref(issue: {
+    category: string;
+    field?: string;
+  }): { href: string; actionLabel: string } | null {
+    if (!contract) return null;
+    const ret = encodeURIComponent(`/contratos/${contract.id}`);
+    const fieldParam = issue.field ? `&field=${encodeURIComponent(issue.field)}` : "";
+    if (issue.category === "client") {
+      return {
+        href: `/clientes/${contract.clientId}?edit=1${fieldParam}&returnTo=${ret}`,
+        actionLabel: "Preencher cliente",
+      };
+    }
+    if (issue.category === "company") {
+      return {
+        href: `/configuracoes?returnTo=${ret}${fieldParam}`,
+        actionLabel: "Configurações",
+      };
+    }
+    if (issue.category === "project" && contract.projectId) {
+      return {
+        href: `/projetos/${contract.projectId}`,
+        actionLabel: "Editar projeto",
+      };
+    }
+    return null;
+  }
 
   useEffect(() => {
     if (!printAttachment) return;
@@ -985,36 +1061,85 @@ export default function ContratoDetailPage() {
                       diagnostics.missingCompanyFields.length +
                       diagnostics.missingProjectFields.length >
                     0 ? (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-amber-950">
-                        <p className="font-semibold">
-                          Campos ausentes (Contratada / Cliente / Projeto)
-                        </p>
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-amber-950 md:col-span-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold">
+                            Campos ausentes (Contratada / Cliente / Projeto)
+                          </p>
+                          <span className="text-[11px] text-amber-800">
+                            Clique em qualquer item para preencher diretamente
+                          </span>
+                        </div>
+                        <div className="mt-2 divide-y divide-amber-200/60">
                           {[
                             ...diagnostics.missingClientFields,
                             ...diagnostics.missingCompanyFields,
                             ...diagnostics.missingProjectFields,
-                          ].map((m, i) => (
-                            <li key={i}>{m.message}</li>
-                          ))}
-                        </ul>
+                          ].map((m, i) => {
+                            const target = getDiagnosticIssueHref(m);
+                            return target ? (
+                              <Link
+                                key={i}
+                                href={target.href}
+                                className="group flex items-center justify-between gap-3 py-1.5 text-xs transition-colors hover:bg-amber-100/60 rounded px-1.5 -mx-1.5"
+                              >
+                                <span className="text-amber-950">
+                                  {m.message}
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#0F766E] group-hover:underline">
+                                  {target.actionLabel}
+                                  <ArrowRight className="h-3 w-3" />
+                                </span>
+                              </Link>
+                            ) : (
+                              <div key={i} className="py-1.5 text-xs">
+                                {m.message}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     ) : null}
 
                     {diagnostics.unresolvedPlaceholders.length > 0 ? (
                       <div className="rounded-lg border border-[#E6E6E0] bg-[#F7F7F5] p-3 md:col-span-2">
-                        <p className="font-semibold text-[#141413]">
-                          Marcadores em aberto na minuta (
-                          {diagnostics.unresolvedPlaceholders.length})
-                        </p>
-                        <ul className="mt-1.5 max-h-48 space-y-0.5 overflow-y-auto font-mono text-[11px] text-[#575751]">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold text-[#141413]">
+                            Marcadores em aberto na minuta (
+                            {diagnostics.unresolvedPlaceholders.length})
+                          </p>
+                          {!isSigned ? (
+                            <span className="text-[11px] text-[#575751]">
+                              Clique para ir direto à linha no editor
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="mt-2 max-h-60 divide-y divide-[#E6E6E0]/70 overflow-y-auto">
                           {diagnostics.unresolvedPlaceholders.map((p, i) => (
-                            <li key={i}>
-                              Linha {p.line}:{" "}
-                              <strong className="text-[#141413]">{p.token}</strong>
-                            </li>
+                            <button
+                              key={i}
+                              type="button"
+                              disabled={isSigned}
+                              onClick={() => jumpToPlaceholder(p.line, p.token)}
+                              className="group flex w-full items-center justify-between gap-3 rounded px-2 py-1.5 text-left font-mono text-[11px] text-[#575751] transition-colors hover:bg-white disabled:cursor-default disabled:hover:bg-transparent"
+                            >
+                              <span className="min-w-0 truncate">
+                                <span className="text-[#87877F]">
+                                  Linha {p.line}:
+                                </span>{" "}
+                                <strong className="text-[#141413]">
+                                  {p.token}
+                                </strong>
+                              </span>
+                              {!isSigned ? (
+                                <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-semibold text-[#0F766E] opacity-80 group-hover:opacity-100">
+                                  Editar
+                                  <ArrowRight className="h-3 w-3" />
+                                </span>
+                              ) : null}
+                            </button>
                           ))}
-                        </ul>
+                        </div>
                       </div>
                     ) : null}
                   </div>
@@ -1251,7 +1376,26 @@ export default function ContratoDetailPage() {
                   />
                 </div>
               </div>
+              {activeJumpBanner ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200 bg-[#F0FDFA] px-3 py-2 text-xs text-[#0F766E]">
+                  <span className="truncate">
+                    Selecionado na <strong>Linha {activeJumpBanner.line}</strong>:{" "}
+                    <code className="font-mono font-semibold">
+                      {activeJumpBanner.token}
+                    </code>{" "}
+                    — digite o texto final para substituir.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveJumpBanner(null)}
+                    className="text-[11px] font-medium underline"
+                  >
+                    Ok
+                  </button>
+                </div>
+              ) : null}
               <textarea
+                ref={editorTextareaRef}
                 rows={26}
                 value={draftContent}
                 onChange={(e) => setDraftContent(e.target.value)}

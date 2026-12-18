@@ -133,6 +133,9 @@ export default function ClienteDetalhePage() {
   const [editClientOpen, setEditClientOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [focusClientField, setFocusClientField] = useState<string | null>(null);
+  const [returnToContract, setReturnToContract] = useState<string | null>(null);
+  const [autoEditApplied, setAutoEditApplied] = useState(false);
 
   // Contact form
   const [contactName, setContactName] = useState("");
@@ -176,6 +179,20 @@ export default function ClienteDetalhePage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!data || autoEditApplied || typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const edit = sp.get("edit");
+    const field = sp.get("field");
+    const ret = sp.get("returnTo");
+    if (ret && ret.startsWith("/")) setReturnToContract(ret);
+    if (field) setFocusClientField(field);
+    if (edit === "1") {
+      setEditClientOpen(true);
+    }
+    setAutoEditApplied(true);
+  }, [data, autoEditApplied]);
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
@@ -903,9 +920,15 @@ export default function ClienteDetalhePage() {
       <ClientFormModal
         open={editClientOpen}
         onClose={() => setEditClientOpen(false)}
-        onSaved={loadData}
+        onSaved={() => {
+          loadData();
+          if (returnToContract) {
+            router.push(returnToContract);
+          }
+        }}
         users={users}
         initialClient={client}
+        focusField={focusClientField}
       />
 
       <ProjectFormModal
