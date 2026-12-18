@@ -104,76 +104,100 @@ interface NavItem {
   exact?: boolean;
 }
 
-const PRIMARY_NAV: NavItem[] = [
-  {
-    href: "/",
-    label: "Início",
-    icon: Home,
-    matchPrefixes: ["/"],
-    exact: true,
-  },
-  {
-    href: "/projetos",
-    label: "Workspaces",
-    icon: FolderKanban,
-    matchPrefixes: ["/projetos", "/clientes"],
-  },
-  {
-    href: "/tarefas",
-    label: "Tarefas",
-    icon: CheckSquare,
-    matchPrefixes: ["/tarefas"],
-  },
-  {
-    href: "/comercial/pipeline",
-    label: "Comercial",
-    icon: KanbanSquare,
-    matchPrefixes: ["/comercial"],
-  },
-  {
-    href: "/financeiro",
-    label: "Financeiro",
-    icon: Wallet,
-    matchPrefixes: ["/financeiro"],
-  },
-  {
-    href: "/contratos",
-    label: "Contratos",
-    icon: FileSignature,
-    matchPrefixes: ["/contratos"],
-  },
-];
+interface NavSection {
+  title: string;
+  items: NavItem[];
+}
 
-const SECONDARY_NAV: NavItem[] = [
+const NAV_SECTIONS: NavSection[] = [
   {
-    href: "/planejamento",
-    label: "Metas 2027",
-    icon: Compass,
-    matchPrefixes: ["/planejamento"],
+    title: "Operação",
+    items: [
+      {
+        href: "/",
+        label: "Início",
+        icon: Home,
+        matchPrefixes: ["/"],
+        exact: true,
+      },
+      {
+        href: "/projetos",
+        label: "Projetos",
+        icon: FolderKanban,
+        matchPrefixes: ["/projetos"],
+      },
+      {
+        href: "/clientes",
+        label: "Clientes",
+        icon: Building2,
+        matchPrefixes: ["/clientes"],
+      },
+      {
+        href: "/tarefas",
+        label: "Tarefas",
+        icon: CheckSquare,
+        matchPrefixes: ["/tarefas"],
+      },
+      {
+        href: "/reunioes",
+        label: "Reuniões",
+        icon: MessageSquareText,
+        matchPrefixes: ["/reunioes"],
+      },
+    ],
   },
   {
-    href: "/reunioes",
-    label: "Reuniões",
-    icon: MessageSquareText,
-    matchPrefixes: ["/reunioes"],
+    title: "Negócio",
+    items: [
+      {
+        href: "/comercial/pipeline",
+        label: "Comercial",
+        icon: KanbanSquare,
+        matchPrefixes: ["/comercial"],
+      },
+      {
+        href: "/financeiro",
+        label: "Financeiro",
+        icon: Wallet,
+        matchPrefixes: ["/financeiro"],
+      },
+      {
+        href: "/contratos",
+        label: "Contratos",
+        icon: FileSignature,
+        matchPrefixes: ["/contratos"],
+      },
+      {
+        href: "/planejamento",
+        label: "Metas 2027",
+        icon: Compass,
+        matchPrefixes: ["/planejamento"],
+      },
+    ],
   },
   {
-    href: "/cofre",
-    label: "Cofre",
-    icon: Lock,
-    matchPrefixes: ["/cofre"],
-  },
-  {
-    href: "/configuracoes",
-    label: "Configurações",
-    icon: Settings,
-    matchPrefixes: ["/configuracoes"],
+    title: "Sistema",
+    items: [
+      {
+        href: "/cofre",
+        label: "Cofre",
+        icon: Lock,
+        matchPrefixes: ["/cofre"],
+      },
+      {
+        href: "/configuracoes",
+        label: "Configurações",
+        icon: Settings,
+        matchPrefixes: ["/configuracoes"],
+      },
+    ],
   },
 ];
 
 const NAV_PREFETCH_API: Record<string, string[]> = {
   "/": ["/api/dashboard?period=30d"],
   "/projetos": ["/api/projects?", "/api/clients", "/api/users"],
+  "/clientes": ["/api/clients"],
   "/tarefas": ["/api/tasks?view=all", "/api/users", "/api/projects"],
   "/comercial/pipeline": ["/api/leads?", "/api/users"],
   "/financeiro": ["/api/financial?", "/api/clients", "/api/projects"],
@@ -380,12 +404,15 @@ export function AppShell({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto px-3 pb-4">
-        <div className="space-y-0.5">{PRIMARY_NAV.map(renderNavLink)}</div>
-
-        <div className="my-4 border-t border-[#E6E6E0]" />
-
-        <div className="space-y-0.5">{SECONDARY_NAV.map(renderNavLink)}</div>
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
+        {NAV_SECTIONS.map((section) => (
+          <div key={section.title}>
+            <p className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#86867E]">
+              {section.title}
+            </p>
+            <div className="space-y-0.5">{section.items.map(renderNavLink)}</div>
+          </div>
+        ))}
       </nav>
 
       {/* Footer User */}
@@ -530,7 +557,7 @@ export function AppShell({
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-[#86867E]" />
                   </button>
-                  {[...PRIMARY_NAV, ...SECONDARY_NAV].map((nav) => {
+                  {NAV_SECTIONS.flatMap((s) => s.items).map((nav) => {
                     const Icon = nav.icon;
                     return (
                       <Link

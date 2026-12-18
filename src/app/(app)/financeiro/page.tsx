@@ -149,6 +149,9 @@ export default function FinanceiroPage() {
   const [analyticsView, setAnalyticsView] = useState<
     "cashflow" | "projects" | "simulator"
   >("cashflow");
+  const [kpiDrawer, setKpiDrawer] = useState<
+    null | "received" | "receivable" | "mrr" | "expenses"
+  >(null);
   const [entries, setEntries] = useState<FinancialEntryItem[]>([]);
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
@@ -601,6 +604,67 @@ export default function FinanceiroPage() {
   );
   const nextYm = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}`;
 
+  const monthNamesShort = [
+    "Jan",
+    "Fev",
+    "Mar",
+    "Abr",
+    "Mai",
+    "Jun",
+    "Jul",
+    "Ago",
+    "Set",
+    "Out",
+    "Nov",
+    "Dez",
+  ];
+  const formatYmLabel = (ym: string) => {
+    const [y, m] = ym.split("-");
+    const idx = Number(m) - 1;
+    if (!y || Number.isNaN(idx) || idx < 0 || idx > 11) return ym;
+    return `${monthNamesShort[idx]}/${y}`;
+  };
+  const currentMonthLabel = formatYmLabel(currentYm);
+
+  // Detalhamento transparente dos 4 indicadores principais
+  const paidThisMonthEntries = entries.filter(
+    (e) =>
+      e.status === "pago" &&
+      (e.paidAt ?? e.dueDate).slice(0, 7) === currentYm
+  );
+  const openEntriesAll = entries.filter(
+    (e) =>
+      e.status === "pendente" ||
+      e.status === "previsto" ||
+      e.status === "atrasado"
+  );
+  const openThisMonthEntries = openEntriesAll.filter(
+    (e) => e.dueDate.slice(0, 7) <= currentYm || e.status === "atrasado"
+  );
+  const openFutureEntries = openEntriesAll.filter(
+    (e) => e.dueDate.slice(0, 7) > currentYm && e.status !== "atrasado"
+  );
+  const openThisMonthTotal = openThisMonthEntries.reduce(
+    (acc, e) => acc + Number(e.amount || 0),
+    0
+  );
+  const openFutureTotal = openFutureEntries.reduce(
+    (acc, e) => acc + Number(e.amount || 0),
+    0
+  );
+  const openGroupedByMonth = Object.entries(
+    openEntriesAll.reduce<Record<string, FinancialEntryItem[]>>((acc, item) => {
+      const ym = item.dueDate.slice(0, 7);
+      if (!acc[ym]) acc[ym] = [];
+      acc[ym].push(item);
+      return acc;
+    }, {})
+  ).sort(([a], [b]) => a.localeCompare(b));
+
+  const activeMrrContracts = contracts.filter(
+    (c) => c.active && Number(c.monthlyFee ?? 0) > 0
+  );
+
   const visibleEntries = entries.filter((item) => {
     if (periodFilter === "all") return true;
     const ym = item.dueDate.slice(0, 7);
@@ -672,63 +736,336 @@ export default function FinanceiroPage() {
         </div>
       </div>
 
-      {/* Faixa enxuta de 4 indicadores principais */}
+      {/* Faixa enxuta de 4 indicadores clicáveis e transparentes */}
       {summary ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
-            <p className="text-xs font-medium text-[#575751]">Recebido no mês</p>
-            <p className="mt-1 text-xl font-semibold tracking-tight text-[#059669] tabular-nums">
-              {formatCurrency(summary.receivedThisMonth)}
-            </p>
-            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
-              Acumulado: {formatCurrency(summary.totalReceivedAllTime)}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[#575751]">Previsto no mês</p>
-              {summary.overdueAmount > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626] tabular-nums">
-                  {formatCurrency(summary.overdueAmount)} atraso
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {/* 1. Recebido no mês */}
+            <button
+              type="button"
+              onClick={() =>
+                setKpiDrawer((prev) => (prev === "received" ? null : "received"))
+              }
+              className={`rounded-xl border bg-white px-4 py-3.5 text-left transition-colors ${
+                kpiDrawer === "received"
+                  ? "border-[#0F766E] ring-1 ring-[#0F766E]/25"
+                  : "border-[#E6E6E0] hover:border-[#D6D6CE]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#575751]">
+                  Recebido em {currentMonthLabel}
+                </p>
+                <span className="text-[11px] font-medium text-[#0F766E]">
+                  {paidThisMonthEntries.length} pagto(s)
                 </span>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
-              {formatCurrency(summary.forecastThisMonth)}
-            </p>
-            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
-              Pendentes totais: {formatCurrency(summary.pendingAmount)}
-            </p>
+              </div>
+              <p className="mt-1 text-xl font-semibold tracking-tight text-[#059669] tabular-nums">
+                {formatCurrency(summary.receivedThisMonth)}
+              </p>
+              <p className="mt-1 truncate text-xs text-[#87877F]">
+                {paidThisMonthEntries.length > 0
+                  ? `${Array.from(new Set(paidThisMonthEntries.map((e) => e.clientCompany))).join(", ")} · Ver detalhes`
+                  : `Acumulado: ${formatCurrency(summary.totalReceivedAllTime)}`}
+              </p>
+            </button>
+
+            {/* 2. A receber neste mês vs futuros */}
+            <button
+              type="button"
+              onClick={() =>
+                setKpiDrawer((prev) =>
+                  prev === "receivable" ? null : "receivable"
+                )
+              }
+              className={`rounded-xl border bg-white px-4 py-3.5 text-left transition-colors ${
+                kpiDrawer === "receivable"
+                  ? "border-[#0F766E] ring-1 ring-[#0F766E]/25"
+                  : "border-[#E6E6E0] hover:border-[#D6D6CE]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#575751]">
+                  A receber em {currentMonthLabel}
+                </p>
+                {summary.overdueAmount > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#DC2626] tabular-nums">
+                    {formatCurrency(summary.overdueAmount)} atraso
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-[#0F766E]">
+                    Ver por mês
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
+                {formatCurrency(openThisMonthTotal)}
+              </p>
+              <p className="mt-1 truncate text-xs text-[#87877F] tabular-nums">
+                Meses futuros: {formatCurrency(openFutureTotal)} ({openFutureEntries.length} lanç.)
+              </p>
+            </button>
+
+            {/* 3. MRR ativo */}
+            <button
+              type="button"
+              onClick={() =>
+                setKpiDrawer((prev) => (prev === "mrr" ? null : "mrr"))
+              }
+              className={`rounded-xl border bg-white px-4 py-3.5 text-left transition-colors ${
+                kpiDrawer === "mrr"
+                  ? "border-[#0F766E] ring-1 ring-[#0F766E]/25"
+                  : "border-[#E6E6E0] hover:border-[#D6D6CE]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#575751]">MRR ativo</p>
+                <span className="text-[11px] font-medium text-[#0F766E]">
+                  {activeMrrContracts.length} ativo(s)
+                </span>
+              </div>
+              <p className="mt-1 text-xl font-semibold tracking-tight text-[#0F766E] tabular-nums">
+                {formatCurrency(summary.mrr)}
+                <span className="text-xs font-normal text-[#87877F]">/mês</span>
+              </p>
+              <p className="mt-1 truncate text-xs text-[#87877F]">
+                {activeMrrContracts.length > 0
+                  ? `${Array.from(new Set(activeMrrContracts.map((c) => c.clientCompany))).join(", ")} · Ver lista`
+                  : "Nenhuma recorrência ativa"}
+              </p>
+            </button>
+
+            {/* 4. Saídas & reserva */}
+            <button
+              type="button"
+              onClick={() => {
+                setKpiDrawer(null);
+                setTab("expenses");
+              }}
+              className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5 text-left transition-colors hover:border-[#D6D6CE]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-[#575751]">Saídas &amp; reserva</p>
+                <span className="text-[11px] font-medium text-[#575751] tabular-nums">
+                  {summary.reserveMonthsCovered}/{summary.reserveTargetMonths}m reserva
+                </span>
+              </div>
+              <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
+                {formatCurrency(summary.expensesPaidThisMonth)}
+                <span className="text-xs font-normal text-[#87877F]"> pago/mês</span>
+              </p>
+              <p className="mt-1 truncate text-xs text-[#87877F] tabular-nums">
+                Reserva: {formatCurrency(summary.reserveBalance)} · Fixo:{" "}
+                {formatCurrency(summary.effectiveMonthlyFixedCost)}
+              </p>
+            </button>
           </div>
 
-          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
-            <p className="text-xs font-medium text-[#575751]">MRR ativo</p>
-            <p className="mt-1 text-xl font-semibold tracking-tight text-[#0F766E] tabular-nums">
-              {formatCurrency(summary.mrr)}
-              <span className="text-xs font-normal text-[#87877F]">/mês</span>
-            </p>
-            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
-              Setup contratado: {formatCurrency(summary.setupContractedTotal)}
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-[#E6E6E0] bg-white px-4 py-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-[#575751]">Saídas &amp; reserva</p>
-              <span className="text-[11px] font-medium text-[#575751] tabular-nums">
-                {summary.reserveMonthsCovered}/{summary.reserveTargetMonths}m reserva
-              </span>
+          {/* Painel de detalhamento instantâneo ao clicar em qualquer indicador */}
+          {kpiDrawer === "received" ? (
+            <div className="rounded-xl border border-[#E6E6E0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    Quem pagou em {currentMonthLabel} ({formatCurrency(summary.receivedThisMonth)})
+                  </h2>
+                  <p className="text-xs text-[#575751]">
+                    Total acumulado registrado em todos os meses:{" "}
+                    <strong className="text-[#141413] tabular-nums">
+                      {formatCurrency(summary.totalReceivedAllTime)}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKpiDrawer(null)}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-[#575751] hover:bg-[#F3F3EF]"
+                >
+                  Fechar
+                </button>
+              </div>
+              {paidThisMonthEntries.length === 0 ? (
+                <p className="text-xs text-[#87877F]">
+                  Nenhum recebimento marcado como pago neste mês.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#F1F1ED] text-xs">
+                  {paidThisMonthEntries.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2"
+                    >
+                      <div>
+                        <span className="font-semibold text-[#141413]">
+                          {item.clientCompany}
+                        </span>
+                        <span className="text-[#575751]"> · {item.description}</span>
+                      </div>
+                      <div className="flex items-center gap-3 tabular-nums">
+                        <span className="text-[#575751]">
+                          Pago em {formatDate(item.paidAt ?? item.dueDate)}
+                        </span>
+                        <span className="font-semibold text-[#059669]">
+                          {formatCurrency(item.amount)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <p className="mt-1 text-xl font-semibold tracking-tight text-[#141413] tabular-nums">
-              {formatCurrency(summary.expensesPaidThisMonth)}
-              <span className="text-xs font-normal text-[#87877F]"> pago/mês</span>
-            </p>
-            <p className="mt-1 text-xs text-[#87877F] tabular-nums">
-              Reserva: {formatCurrency(summary.reserveBalance)} · Fixo:{" "}
-              {formatCurrency(summary.effectiveMonthlyFixedCost)}
-            </p>
-          </div>
+          ) : kpiDrawer === "receivable" ? (
+            <div className="rounded-xl border border-[#E6E6E0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    A receber por mês (Total em aberto:{" "}
+                    <span className="tabular-nums">
+                      {formatCurrency(openThisMonthTotal + openFutureTotal)}
+                    </span>
+                    )
+                  </h2>
+                  <p className="text-xs text-[#575751] tabular-nums">
+                    {currentMonthLabel}: <strong>{formatCurrency(openThisMonthTotal)}</strong> · Meses futuros:{" "}
+                    <strong>{formatCurrency(openFutureTotal)}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKpiDrawer(null)}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-[#575751] hover:bg-[#F3F3EF]"
+                >
+                  Fechar
+                </button>
+              </div>
+              {openGroupedByMonth.length === 0 ? (
+                <p className="text-xs text-[#87877F]">
+                  Nenhum lançamento pendente ou previsto.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {openGroupedByMonth.map(([ym, items]) => {
+                    const monthSum = items.reduce(
+                      (acc, e) => acc + Number(e.amount || 0),
+                      0
+                    );
+                    const isCurrent = ym <= currentYm;
+                    return (
+                      <div
+                        key={ym}
+                        className="rounded-lg border border-[#E6E6E0] bg-[#F7F7F5]/60 p-3"
+                      >
+                        <div className="mb-2 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#141413]">
+                            {formatYmLabel(ym)}
+                            {isCurrent ? " (Mês atual)" : " (Futuro)"}
+                          </span>
+                          <span className="font-semibold text-[#141413] tabular-nums">
+                            {formatCurrency(monthSum)} · {items.length} item(ns)
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[#E6E6E0]/70 text-xs">
+                          {items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex flex-wrap items-center justify-between gap-2 py-1.5"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-medium text-[#141413]">
+                                  {item.clientCompany}
+                                </span>
+                                <span className="text-[#575751]">
+                                  {" "}
+                                  · {item.description}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5 tabular-nums">
+                                <span className="text-[#87877F]">
+                                  Venc. {formatDate(item.dueDate)}
+                                </span>
+                                <span className="font-semibold text-[#141413]">
+                                  {formatCurrency(item.amount)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickStatus(item.id, "pago")}
+                                  className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-[#059669] hover:bg-emerald-100"
+                                >
+                                  Pagar
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : kpiDrawer === "mrr" ? (
+            <div className="rounded-xl border border-[#E6E6E0] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[#141413]">
+                    Composição do MRR ativo ({formatCurrency(summary.mrr)}/mês)
+                  </h2>
+                  <p className="text-xs text-[#575751]">
+                    Projetos com recorrência mensal marcada como ativa.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setKpiDrawer(null)}
+                  className="rounded-md px-2.5 py-1 text-xs font-medium text-[#575751] hover:bg-[#F3F3EF]"
+                >
+                  Fechar
+                </button>
+              </div>
+              {activeMrrContracts.length === 0 ? (
+                <p className="text-xs text-[#87877F]">
+                  Nenhuma recorrência ativa cadastrada.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#F1F1ED] text-xs">
+                  {activeMrrContracts.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2"
+                    >
+                      <div>
+                        <Link
+                          href={`/projetos/${c.projectId}`}
+                          className="font-semibold text-[#141413] hover:text-[#0F766E]"
+                        >
+                          {c.projectName}
+                        </Link>
+                        <span className="text-[#575751]">
+                          {" "}
+                          · {c.clientCompany} · Dia {c.dueDay}
+                          {c.billingStartDate
+                            ? ` · Início ${formatDate(c.billingStartDate)}`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 tabular-nums">
+                        <span className="font-semibold text-[#0F766E]">
+                          {formatCurrency(c.monthlyFee)}/mês
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openContractModal(c)}
+                          className="rounded-md border border-[#E6E6E0] px-2 py-0.5 text-[11px] font-medium text-[#141413] hover:bg-[#F3F3EF]"
+                        >
+                          Editar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
