@@ -5,6 +5,7 @@ import { companySettings } from "@/db/schema";
 import { requireApiAuth } from "@/lib/auth";
 import { companySettingsSchema } from "@/lib/validators";
 import { parseJsonBody } from "@/lib/api-utils";
+import { logActivity } from "@/lib/activity";
 
 export async function GET() {
   const auth = await requireApiAuth("settings:read", {
@@ -23,10 +24,16 @@ export async function GET() {
       city: "",
       state: "",
       representativeName: "",
+      representativeRole: "",
       representativeCpf: "",
+      representativeDocument: "",
       email: "",
       phone: "",
       pixKey: "",
+      bankDetails: "",
+      defaultForumCity: "",
+      defaultSignaturePlatform: "",
+      legalNotes: "",
     },
   });
 }
@@ -54,22 +61,32 @@ export async function PUT(request: Request) {
     const d = parsed.data;
     const [existing] = await db.select().from(companySettings).limit(1);
 
+    const payload = {
+      legalName: d.legalName,
+      tradeName: d.tradeName,
+      cnpj: d.cnpj,
+      address: d.address,
+      city: d.city,
+      state: d.state,
+      representativeName: d.representativeName,
+      representativeRole: d.representativeRole,
+      representativeCpf: d.representativeCpf,
+      representativeDocument: d.representativeDocument,
+      email: d.email,
+      phone: d.phone,
+      pixKey: d.pixKey,
+      bankDetails: d.bankDetails,
+      defaultForumCity: d.defaultForumCity,
+      defaultSignaturePlatform: d.defaultSignaturePlatform,
+      legalNotes: d.legalNotes,
+    };
+
     let saved;
     if (existing) {
       const [updated] = await db
         .update(companySettings)
         .set({
-          legalName: d.legalName,
-          tradeName: d.tradeName,
-          cnpj: d.cnpj,
-          address: d.address,
-          city: d.city,
-          state: d.state,
-          representativeName: d.representativeName,
-          representativeCpf: d.representativeCpf,
-          email: d.email,
-          phone: d.phone,
-          pixKey: d.pixKey,
+          ...payload,
           updatedAt: new Date(),
         })
         .where(eq(companySettings.id, existing.id))
@@ -78,22 +95,19 @@ export async function PUT(request: Request) {
     } else {
       const [inserted] = await db
         .insert(companySettings)
-        .values({
-          legalName: d.legalName,
-          tradeName: d.tradeName,
-          cnpj: d.cnpj,
-          address: d.address,
-          city: d.city,
-          state: d.state,
-          representativeName: d.representativeName,
-          representativeCpf: d.representativeCpf,
-          email: d.email,
-          phone: d.phone,
-          pixKey: d.pixKey,
-        })
+        .values(payload)
         .returning();
       saved = inserted;
     }
+
+    await logActivity({
+      userId: authUser.id,
+      actor: auth.ctx,
+      entityType: "system",
+      entityId: saved.id,
+      action: "company_settings_updated",
+      description: `Dados jurídicos da Contratada (${saved.legalName}) atualizados.`,
+    });
 
     return NextResponse.json({ company: saved });
   } catch (err) {

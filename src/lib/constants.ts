@@ -1,6 +1,9 @@
 import type {
+  ClientPersonType,
+  ClientRegistrationStatus,
   ClientStatus,
   ContractDocStatus,
+  ContractDocumentKind,
   ContractIpMode,
   ContractTemplateType,
   CredentialType,
@@ -141,6 +144,44 @@ export const CLIENT_STATUSES: {
 export const CLIENT_STATUS_MAP = Object.fromEntries(
   CLIENT_STATUSES.map((s) => [s.value, s])
 ) as Record<ClientStatus, (typeof CLIENT_STATUSES)[number]>;
+
+export const CLIENT_PERSON_TYPES: {
+  value: ClientPersonType;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { value: "pj", label: "Pessoa Jurídica (CNPJ)", shortLabel: "PJ" },
+  { value: "pf", label: "Pessoa Física (CPF)", shortLabel: "PF" },
+];
+
+export const CLIENT_REGISTRATION_STATUSES: {
+  value: ClientRegistrationStatus;
+  label: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: "pendente",
+    label: "Pendente de conferência",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+  {
+    value: "incompleto",
+    label: "Cadastro incompleto",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  {
+    value: "conferido",
+    label: "Cadastro conferido",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+];
+
+export const CLIENT_REGISTRATION_STATUS_MAP = Object.fromEntries(
+  CLIENT_REGISTRATION_STATUSES.map((s) => [s.value, s])
+) as Record<
+  ClientRegistrationStatus,
+  (typeof CLIENT_REGISTRATION_STATUSES)[number]
+>;
 
 export const PROJECT_STATUSES: {
   value: ProjectStatus;
@@ -437,6 +478,16 @@ export const CONTRACT_DOC_STATUSES: {
     badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
   },
   {
+    value: "revisao",
+    label: "Em revisão",
+    badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  {
+    value: "aprovado",
+    label: "Aprovado",
+    badgeClass: "bg-teal-50 text-teal-800 border-teal-200",
+  },
+  {
     value: "enviado",
     label: "Enviado p/ Assinatura",
     badgeClass: "bg-blue-50 text-blue-700 border-blue-200",
@@ -457,6 +508,29 @@ export const CONTRACT_DOC_STATUS_MAP = Object.fromEntries(
   CONTRACT_DOC_STATUSES.map((s) => [s.value, s])
 ) as Record<ContractDocStatus, (typeof CONTRACT_DOC_STATUSES)[number]>;
 
+export const CONTRACT_DOCUMENT_KINDS: {
+  value: ContractDocumentKind;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { value: "contrato", label: "Contrato Principal", shortLabel: "Contrato" },
+  { value: "aditivo", label: "Termo Aditivo", shortLabel: "Aditivo" },
+  { value: "tap", label: "Termo de Abertura (TAP)", shortLabel: "TAP" },
+  { value: "anexo", label: "Anexo Contratual", shortLabel: "Anexo" },
+];
+
+export const CONTRACT_DOCUMENT_KIND_MAP = Object.fromEntries(
+  CONTRACT_DOCUMENT_KINDS.map((k) => [k.value, k])
+) as Record<ContractDocumentKind, (typeof CONTRACT_DOCUMENT_KINDS)[number]>;
+
+export const CONTRACT_ATTACHMENT_KINDS = [
+  { value: "anexo", label: "Anexo (Escopo / LGPD)" },
+  { value: "auditoria", label: "Auditoria / Nota Interna" },
+  { value: "assinado", label: "Documento Assinado" },
+  { value: "tap", label: "TAP / Evidência" },
+  { value: "outro", label: "Outro documento" },
+] as const;
+
 export const CONTRACT_TEMPLATE_TYPES: {
   value: ContractTemplateType;
   label: string;
@@ -476,6 +550,11 @@ export const CONTRACT_TEMPLATE_TYPES: {
     value: "manutencao",
     label: "Suporte, Hospedagem e Manutenção Recorrente",
     description: "Contrato de recorrência mensal para sistemas já em operação.",
+  },
+  {
+    value: "personalizado",
+    label: "Minuta Personalizada / OpenBot PMO",
+    description: "Texto jurídico sob medida importado ou editado livremente.",
   },
 ];
 

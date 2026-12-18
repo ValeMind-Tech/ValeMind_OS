@@ -12,18 +12,22 @@ export async function GET() {
   if (!ctx) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
-  if (ctx.authMethod === "api_token" && ctx.token?.accessLevel === "vm_ops") {
+  if (
+    ctx.authMethod === "api_token" &&
+    (ctx.token?.accessLevel === "vm_ops" || ctx.token?.accessLevel === "vm_pmo")
+  ) {
+    const profile = ctx.token.accessLevel;
     await logActivity({
       userId: ctx.user.id,
       actor: ctx,
       entityType: "system",
       entityId: ctx.token.id,
-      action: "vm_ops_denied",
-      description: "Tentativa bloqueada do agente vm_ops de listar tokens de API.",
+      action: `${profile}_denied`,
+      description: `Tentativa bloqueada do agente ${profile} de listar tokens de API.`,
     });
     return NextResponse.json(
       {
-        error: "Tokens do perfil vm_ops não podem listar ou gerenciar tokens.",
+        error: `Tokens do perfil ${profile} não podem listar ou gerenciar tokens.`,
         code: "FORBIDDEN",
       },
       { status: 403 }
@@ -60,15 +64,18 @@ export async function POST(request: Request) {
     ctx.authMethod === "api_token" &&
     ctx.token?.accessLevel !== "read_write"
   ) {
-    if (ctx.token?.accessLevel === "vm_ops") {
+    if (
+      ctx.token?.accessLevel === "vm_ops" ||
+      ctx.token?.accessLevel === "vm_pmo"
+    ) {
+      const profile = ctx.token.accessLevel;
       await logActivity({
         userId: ctx.user.id,
         actor: ctx,
         entityType: "system",
         entityId: ctx.token.id,
-        action: "vm_ops_denied",
-        description:
-          "Tentativa bloqueada do agente vm_ops de criar/elevar token de API.",
+        action: `${profile}_denied`,
+        description: `Tentativa bloqueada do agente ${profile} de criar/elevar token de API.`,
       });
     }
     return NextResponse.json(
@@ -94,7 +101,9 @@ export async function POST(request: Request) {
 
   try {
     const effectiveExpiresInDays =
-      parsed.data.accessLevel === "vm_ops" && !parsed.data.expiresInDays
+      (parsed.data.accessLevel === "vm_ops" ||
+        parsed.data.accessLevel === "vm_pmo") &&
+      !parsed.data.expiresInDays
         ? 90
         : parsed.data.expiresInDays;
 

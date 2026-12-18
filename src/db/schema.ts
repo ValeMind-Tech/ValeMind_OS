@@ -20,6 +20,141 @@ export type ImportantLink = {
   url: string;
 };
 
+export type ProjectInstallment = {
+  id?: string;
+  label: string;
+  mode: "percent" | "fixed";
+  percentage?: number | null;
+  amount?: number | null;
+  milestone?: string | null;
+  dueDate?: string | null;
+  status?: "previsto" | "faturado" | "pago";
+};
+
+export type ProjectDeliverable = {
+  code?: string | null;
+  title: string;
+  description?: string | null;
+  acceptanceCriteria?: string | null;
+  dueDate?: string | null;
+};
+
+export type ProjectTapData = {
+  version?: string | null;
+  status?: "rascunho" | "revisao" | "aprovado";
+  objectives?: string | null;
+  assumptions?: string | null;
+  risks?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  content?: string | null;
+};
+
+export type ProjectContractTerms = {
+  scopeSummary?: string | null;
+  exclusions?: string[];
+  deliverables?: ProjectDeliverable[];
+  installments?: ProjectInstallment[];
+  paymentMethod?: string | null;
+  dueDay?: number | null;
+  maintenance?: {
+    enabled?: boolean;
+    monthlyFee?: number | null;
+    durationMonths?: number | null;
+    startCondition?: string | null;
+    postPhaseModel?: string | null;
+    slaSummary?: string | null;
+  } | null;
+  infrastructure?: {
+    includedInMonthly?: boolean;
+    summary?: string | null;
+    thirdPartyCosts?: string | null;
+    transitionTerms?: string | null;
+  } | null;
+  ipMode?: "cessao_apos_quitacao" | "licenca_mensal" | null;
+  ipNotes?: string | null;
+  specialConditions?: string | null;
+  acceptanceCriteria?: string | null;
+  approverName?: string | null;
+  tap?: ProjectTapData | null;
+};
+
+export type ContractAttachment = {
+  id: string;
+  label: string;
+  kind: "anexo" | "auditoria" | "assinado" | "tap" | "outro";
+  url: string;
+  notes?: string | null;
+  versionRef?: string | null;
+  addedAt: string;
+};
+
+export type ContractSnapshotData = {
+  capturedAt: string;
+  company: {
+    legalName: string | null;
+    tradeName: string | null;
+    cnpj: string | null;
+    address: string | null;
+    city: string | null;
+    state: string | null;
+    representativeName: string | null;
+    representativeRole: string | null;
+    representativeCpf: string | null;
+    representativeDocument: string | null;
+    email: string | null;
+    phone: string | null;
+    pixKey: string | null;
+    bankDetails: string | null;
+    defaultForumCity: string | null;
+    defaultSignaturePlatform: string | null;
+  };
+  client: {
+    id: string;
+    name: string;
+    company: string;
+    personType: "pj" | "pf";
+    legalName: string | null;
+    tradeName: string | null;
+    document: string | null;
+    address: string | null;
+    representativeName: string | null;
+    representativeRole: string | null;
+    representativeCpf: string | null;
+    representativeDocument: string | null;
+    email: string | null;
+    officialEmail: string | null;
+    phone: string | null;
+    registrationStatus: "pendente" | "incompleto" | "conferido";
+  };
+  project: {
+    id: string;
+    name: string;
+    description: string | null;
+    soldValue: string | null;
+    monthlyFee: string | null;
+    startDate: string | null;
+    dueDate: string | null;
+    contractTerms: ProjectContractTerms | null;
+  } | null;
+  commercial: {
+    totalValue: string | null;
+    setupValue: string | null;
+    monthlyFee: string | null;
+    dueDay: number;
+    paymentMethod: string | null;
+    startDate: string | null;
+    dueDate: string | null;
+    ipMode: "cessao_apos_quitacao" | "licenca_mensal";
+    templateType:
+      | "desenvolvimento"
+      | "manutencao"
+      | "desenvolvimento_manutencao"
+      | "personalizado";
+    documentKind: "contrato" | "aditivo" | "tap" | "anexo";
+  };
+};
+
 export type MrrMilestone = {
   month: string; // YYYY-MM
   label: string;
@@ -97,17 +232,34 @@ export const activityEntityEnum = pgEnum("activity_entity", [
   "system",
 ]);
 
+export const clientPersonTypeEnum = pgEnum("client_person_type", ["pj", "pf"]);
+
+export const clientRegistrationStatusEnum = pgEnum(
+  "client_registration_status",
+  ["pendente", "incompleto", "conferido"]
+);
+
 export const contractDocStatusEnum = pgEnum("contract_doc_status", [
   "rascunho",
+  "revisao",
+  "aprovado",
   "enviado",
   "assinado",
   "cancelado",
+]);
+
+export const contractDocumentKindEnum = pgEnum("contract_document_kind", [
+  "contrato",
+  "aditivo",
+  "tap",
+  "anexo",
 ]);
 
 export const contractTemplateTypeEnum = pgEnum("contract_template_type", [
   "desenvolvimento",
   "manutencao",
   "desenvolvimento_manutencao",
+  "personalizado",
 ]);
 
 export const contractIpModeEnum = pgEnum("contract_ip_mode", [
@@ -212,6 +364,7 @@ export const apiTokenAccessEnum = pgEnum("api_token_access", [
   "read_write",
   "read_only",
   "vm_ops",
+  "vm_pmo",
 ]);
 
 export const deletionApprovalEntityEnum = pgEnum("deletion_approval_entity", [
@@ -279,10 +432,22 @@ export const clients = pgTable(
     website: text("website"),
     instagram: text("instagram"),
     legalName: text("legal_name"),
+    personType: clientPersonTypeEnum("person_type").notNull().default("pj"),
+    tradeName: text("trade_name"),
     document: text("document"),
     address: text("address"),
     representativeName: text("representative_name"),
+    representativeRole: text("representative_role"),
     representativeCpf: text("representative_cpf"),
+    representativeDocument: text("representative_document"),
+    officialEmail: text("official_email"),
+    registrationStatus: clientRegistrationStatusEnum("registration_status")
+      .notNull()
+      .default("pendente"),
+    registrationCheckedAt: timestamp("registration_checked_at", {
+      withTimezone: true,
+    }),
+    registrationNotes: text("registration_notes"),
     ownerId: uuid("owner_id").references(() => users.id, { onDelete: "set null" }),
     status: clientStatusEnum("status").notNull().default("ativo"),
     importantLinks: jsonb("important_links")
@@ -485,6 +650,7 @@ export const projects = pgTable(
       .$type<ImportantLink[]>()
       .notNull()
       .default([]),
+    contractTerms: jsonb("contract_terms").$type<ProjectContractTerms | null>(),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
@@ -839,10 +1005,16 @@ export const companySettings = pgTable("company_settings", {
   city: text("city"),
   state: text("state"),
   representativeName: text("representative_name"),
+  representativeRole: text("representative_role"),
   representativeCpf: text("representative_cpf"),
+  representativeDocument: text("representative_document"),
   email: text("email"),
   phone: text("phone"),
   pixKey: text("pix_key"),
+  bankDetails: text("bank_details"),
+  defaultForumCity: text("default_forum_city"),
+  defaultSignaturePlatform: text("default_signature_platform"),
+  legalNotes: text("legal_notes"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -852,6 +1024,10 @@ export const contractDocuments = pgTable(
     id: uuid("id").defaultRandom().primaryKey(),
     contractNumber: text("contract_number").notNull().unique(),
     title: text("title").notNull(),
+    documentKind: contractDocumentKindEnum("document_kind")
+      .notNull()
+      .default("contrato"),
+    parentContractId: uuid("parent_contract_id"),
     templateType: contractTemplateTypeEnum("template_type")
       .notNull()
       .default("desenvolvimento_manutencao"),
@@ -862,6 +1038,8 @@ export const contractDocuments = pgTable(
       onDelete: "set null",
     }),
     status: contractDocStatusEnum("status").notNull().default("rascunho"),
+    currentVersion: integer("current_version").notNull().default(1),
+    source: text("source").notNull().default("template"),
     totalValue: numeric("total_value", { precision: 12, scale: 2 }),
     setupValue: numeric("setup_value", { precision: 12, scale: 2 }),
     monthlyFee: numeric("monthly_fee", { precision: 12, scale: 2 }),
@@ -873,7 +1051,21 @@ export const contractDocuments = pgTable(
       .notNull()
       .default("cessao_apos_quitacao"),
     content: text("content").notNull(),
+    contentHash: text("content_hash"),
+    snapshotData: jsonb("snapshot_data").$type<ContractSnapshotData | null>(),
+    attachments: jsonb("attachments")
+      .$type<ContractAttachment[]>()
+      .notNull()
+      .default([]),
+    internalAuditNotes: text("internal_audit_notes"),
+    signatureProvider: text("signature_provider"),
     signedUrl: text("signed_url"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedById: uuid("approved_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
     signedAt: timestamp("signed_at", { withTimezone: true }),
     createdById: uuid("created_by_id").references(() => users.id, {
       onDelete: "set null",
@@ -884,7 +1076,47 @@ export const contractDocuments = pgTable(
   (table) => [
     index("contract_documents_client_id_idx").on(table.clientId),
     index("contract_documents_project_id_idx").on(table.projectId),
+    index("contract_documents_parent_id_idx").on(table.parentContractId),
     index("contract_documents_status_idx").on(table.status),
+  ]
+);
+
+export const contractVersions = pgTable(
+  "contract_versions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    contractId: uuid("contract_id")
+      .notNull()
+      .references(() => contractDocuments.id, { onDelete: "cascade" }),
+    versionNumber: integer("version_number").notNull(),
+    label: text("label"),
+    source: text("source").notNull().default("manual"),
+    statusAtVersion: contractDocStatusEnum("status_at_version")
+      .notNull()
+      .default("rascunho"),
+    content: text("content").notNull(),
+    contentHash: text("content_hash").notNull(),
+    snapshotData: jsonb("snapshot_data").$type<ContractSnapshotData>().notNull(),
+    attachmentsSnapshot: jsonb("attachments_snapshot")
+      .$type<ContractAttachment[]>()
+      .notNull()
+      .default([]),
+    internalAuditNotes: text("internal_audit_notes"),
+    changeSummary: text("change_summary"),
+    createdById: uuid("created_by_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdByTokenId: uuid("created_by_token_id").references(() => apiTokens.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("contract_versions_contract_ver_uidx").on(
+      table.contractId,
+      table.versionNumber
+    ),
+    index("contract_versions_contract_id_idx").on(table.contractId),
   ]
 );
 
@@ -980,7 +1212,13 @@ export type WeeklyGoal = typeof weeklyGoals.$inferSelect;
 export type Secret = typeof secrets.$inferSelect;
 export type CompanySettings = typeof companySettings.$inferSelect;
 export type ContractDocument = typeof contractDocuments.$inferSelect;
+export type ContractVersion = typeof contractVersions.$inferSelect;
 export type Activity = typeof activities.$inferSelect;
+export type ClientPersonType = (typeof clientPersonTypeEnum.enumValues)[number];
+export type ClientRegistrationStatus =
+  (typeof clientRegistrationStatusEnum.enumValues)[number];
+export type ContractDocumentKind =
+  (typeof contractDocumentKindEnum.enumValues)[number];
 export type LeadStage = (typeof leadStageEnum.enumValues)[number];
 export type ClientStatus = (typeof clientStatusEnum.enumValues)[number];
 export type ProjectStatus = (typeof projectStatusEnum.enumValues)[number];

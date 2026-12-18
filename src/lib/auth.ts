@@ -18,6 +18,7 @@ import {
 } from "@/lib/permissions";
 import {
   evaluateVmOpsRouteAccess,
+  evaluateVmPmoRouteAccess,
   INTERNAL_METHOD_HEADER,
   INTERNAL_PATH_HEADER,
 } from "@/lib/agent-policy";
@@ -368,9 +369,12 @@ async function resolveApiTokenContext(
       }
 
       if (ctx) {
-        // Tokens `vm_ops` nunca entram no cache em memória para garantir revogação
-        // e expiração imediatas inclusive entre múltiplas instâncias serverless.
-        if (ctx.token?.accessLevel !== "vm_ops") {
+        // Tokens restritos de agentes (`vm_ops` e `vm_pmo`) nunca entram no cache em memória
+        // para garantir revogação e expiração imediatas entre múltiplas instâncias serverless.
+        if (
+          ctx.token?.accessLevel !== "vm_ops" &&
+          ctx.token?.accessLevel !== "vm_pmo"
+        ) {
           apiTokenCache.set(tokenHash, {
             ctx,
             expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
@@ -438,12 +442,19 @@ export function isVmOpsContext(ctx: AuthContext | null | undefined): boolean {
   );
 }
 
+export function isVmPmoContext(ctx: AuthContext | null | undefined): boolean {
+  return (
+    ctx?.authMethod === "api_token" && ctx.token?.accessLevel === "vm_pmo"
+  );
+}
+
 export type ApiAuthResult =
   | {
       ok: true;
       user: AuthUser;
       ctx: AuthContext;
       isVmOps: boolean;
+      isVmPmo: boolean;
     }
   | {
       ok: false;
@@ -527,6 +538,37 @@ export async function requireApiAuth(
     }
   }
 
+  if (isVmPmoContext(ctx)) {
+    const meta = await resolveRequestMeta(options);
+    const decision = evaluateVmPmoRouteAccess(meta.pathname, meta.method);
+    if (!decision.allowed) {
+      void logActivity({
+        userId: ctx.user.id,
+        actor: ctx,
+        entityType: "system",
+        entityId: ctx.token?.id ?? ctx.user.id,
+        action: "vm_pmo_denied",
+        description: decision.reason ?? "Acesso negado para perfil vm_pmo.",
+        metadata: {
+          pathname: meta.pathname,
+          method: meta.method,
+        },
+      });
+      return {
+        ok: false,
+        response: NextResponse.json(
+          {
+            error:
+              decision.reason ??
+              "Operação não autorizada para o perfil vm_pmo.",
+            code: "FORBIDDEN",
+          },
+          { status: 403 }
+        ),
+      };
+    }
+  }
+
   if (permission && !hasPermission(ctx.user, permission)) {
     return {
       ok: false,
@@ -542,6 +584,7 @@ export async function requireApiAuth(
     user: ctx.user,
     ctx,
     isVmOps: isVmOpsContext(ctx),
+    isVmPmo: isVmPmoContext(ctx),
   };
 }
 

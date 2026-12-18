@@ -7,23 +7,31 @@ import {
   ArrowLeft,
   Calendar,
   ExternalLink,
+  FileSignature,
   FolderKanban,
   Globe,
   Mail,
   Pencil,
   Phone,
   Plus,
+  ShieldCheck,
   Trash2,
   User,
   Users,
 } from "lucide-react";
 import {
+  CLIENT_REGISTRATION_STATUS_MAP,
   CLIENT_STATUS_MAP,
+  CONTRACT_DOC_STATUS_MAP,
+  CONTRACT_DOCUMENT_KIND_MAP,
   FINANCIAL_STATUS_MAP,
   PROJECT_STATUS_MAP,
 } from "@/lib/constants";
 import type {
+  ClientRegistrationStatus,
   ClientStatus,
+  ContractDocStatus,
+  ContractDocumentKind,
   FinancialStatus,
   ImportantLink,
   ProjectStatus,
@@ -77,6 +85,18 @@ interface ClientDetailResponse {
     meetingDate: string;
     decisions: string | null;
     nextActions: string | null;
+  }[];
+  contracts?: {
+    id: string;
+    contractNumber: string;
+    title: string;
+    documentKind: ContractDocumentKind;
+    status: ContractDocStatus;
+    currentVersion: number;
+    totalValue: string | null;
+    monthlyFee: string | null;
+    signedAt: string | null;
+    updatedAt: string;
   }[];
   financialEntries?: {
     id: string;
@@ -239,10 +259,15 @@ export default function ClienteDetalhePage() {
     contacts,
     projects,
     meetings = [],
+    contracts = [],
     financialEntries = [],
     originLeads,
     activities,
   } = data;
+  const regStatusMeta =
+    CLIENT_REGISTRATION_STATUS_MAP[
+      (client.registrationStatus ?? "pendente") as ClientRegistrationStatus
+    ];
   const statusMeta = CLIENT_STATUS_MAP[client.status as ClientStatus];
   const totalSold = projects.reduce(
     (acc, p) => acc + Number(p.soldValue ?? 0),
@@ -431,6 +456,163 @@ export default function ClienteDetalhePage() {
                         ) : null}
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Dados Contratuais e Qualificação Jurídica */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-teal-700" />
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Dados Contratuais (Contratante)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Qualificação jurídica usada nos contratos e monitorada pelo PMO.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${regStatusMeta.badgeClass}`}
+                >
+                  {regStatusMeta.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditClientOpen(true)}
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Atualizar dados
+                </button>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <dt className="text-[11px] font-medium text-slate-500">
+                  Tipo / Documento
+                </dt>
+                <dd className="mt-0.5 font-semibold text-slate-900">
+                  {(client.personType ?? "pj") === "pf" ? "Pessoa Física (CPF)" : "Pessoa Jurídica (CNPJ)"}
+                  {" · "}
+                  {client.document || <span className="text-amber-700">Não informado</span>}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <dt className="text-[11px] font-medium text-slate-500">
+                  Razão Social / Nome Civil
+                </dt>
+                <dd className="mt-0.5 font-semibold text-slate-900">
+                  {client.legalName || <span className="text-amber-700">Não informado</span>}
+                  {client.tradeName ? (
+                    <span className="ml-1 font-normal text-slate-500">
+                      ({client.tradeName})
+                    </span>
+                  ) : null}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 sm:col-span-2">
+                <dt className="text-[11px] font-medium text-slate-500">
+                  Endereço completo
+                </dt>
+                <dd className="mt-0.5 font-medium text-slate-800">
+                  {client.address || <span className="text-amber-700">Não informado</span>}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <dt className="text-[11px] font-medium text-slate-500">
+                  Representante legal &amp; Cargo
+                </dt>
+                <dd className="mt-0.5 font-semibold text-slate-900">
+                  {client.representativeName || (
+                    <span className="text-amber-700">Não informado</span>
+                  )}
+                  {client.representativeRole ? ` · ${client.representativeRole}` : ""}
+                </dd>
+                {client.representativeCpf || client.representativeDocument ? (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {[
+                      client.representativeCpf ? `CPF: ${client.representativeCpf}` : null,
+                      client.representativeDocument ? `ID: ${client.representativeDocument}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                ) : null}
+              </div>
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <dt className="text-[11px] font-medium text-slate-500">
+                  E-mail oficial p/ notificações e assinatura
+                </dt>
+                <dd className="mt-0.5 font-semibold text-slate-900">
+                  {client.officialEmail || client.email || (
+                    <span className="text-amber-700">Não informado</span>
+                  )}
+                </dd>
+                {client.registrationNotes ? (
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    {client.registrationNotes}
+                  </p>
+                ) : null}
+              </div>
+            </dl>
+          </section>
+
+          {/* Contratos e Documentos Jurídicos */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileSignature className="h-5 w-5 text-teal-700" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  Contratos e documentos ({contracts.length})
+                </h2>
+              </div>
+              <Link
+                href="/contratos"
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                Abrir gestão contratual
+              </Link>
+            </div>
+            {contracts.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                Nenhum contrato ou aditivo emitido para este cliente ainda.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {contracts.map((doc) => {
+                  const st = CONTRACT_DOC_STATUS_MAP[doc.status];
+                  const kindMeta = CONTRACT_DOCUMENT_KIND_MAP[doc.documentKind];
+                  return (
+                    <Link
+                      key={doc.id}
+                      href={`/contratos/${doc.id}`}
+                      className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0 hover:bg-slate-50/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                            {doc.contractNumber}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {kindMeta.shortLabel} · v{doc.currentVersion}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate font-semibold text-slate-900">
+                          {doc.title}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${st.badgeClass}`}
+                      >
+                        {st.label}
+                      </span>
+                    </Link>
                   );
                 })}
               </div>

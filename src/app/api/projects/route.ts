@@ -88,6 +88,7 @@ export async function GET(request: Request) {
       githubUrl: projects.githubUrl,
       productionUrl: projects.productionUrl,
       importantLinks: projects.importantLinks,
+      contractTerms: projects.contractTerms,
       notes: projects.notes,
       createdAt: projects.createdAt,
       updatedAt: projects.updatedAt,
@@ -111,7 +112,7 @@ export async function GET(request: Request) {
             .from(projectParticipants)
             .innerJoin(users, eq(projectParticipants.userId, users.id))
             .where(inArray(projectParticipants.projectId, projectIds)),
-          auth.isVmOps
+          auth.isVmOps || auth.isVmPmo
             ? Promise.resolve([])
             : db
                 .select({
@@ -179,6 +180,15 @@ export async function GET(request: Request) {
           participants: partMap.get(r.id) ?? [],
         })
       ),
+    });
+  }
+
+  if (auth.isVmPmo) {
+    return NextResponse.json({
+      projects: rows.map((r) => ({
+        ...r,
+        participants: partMap.get(r.id) ?? [],
+      })),
     });
   }
 
@@ -277,6 +287,7 @@ export async function POST(request: Request) {
           githubUrl: d.githubUrl,
           productionUrl: d.productionUrl,
           importantLinks: d.importantLinks ?? [],
+          contractTerms: d.contractTerms ?? null,
           notes: d.notes,
         })
         .returning();

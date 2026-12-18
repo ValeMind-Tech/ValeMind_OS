@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  AlertTriangle,
   ExternalLink,
   FileSignature,
-  Printer,
+  Lock,
   Plus,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -16,15 +18,21 @@ import {
 import {
   CONTRACT_DOC_STATUSES,
   CONTRACT_DOC_STATUS_MAP,
+  CONTRACT_DOCUMENT_KIND_MAP,
+  CONTRACT_DOCUMENT_KINDS,
   CONTRACT_IP_MODES,
   CONTRACT_TEMPLATE_MAP,
   CONTRACT_TEMPLATE_TYPES,
   PAYMENT_METHODS,
 } from "@/lib/constants";
 import type {
+  ClientPersonType,
+  ClientRegistrationStatus,
   ContractDocStatus,
+  ContractDocumentKind,
   ContractIpMode,
   ContractTemplateType,
+  ProjectContractTerms,
 } from "@/db/schema";
 import {
   ensureExternalUrl,
@@ -37,6 +45,7 @@ import {
   type ClientTemplateData,
   type CompanyTemplateData,
 } from "@/lib/contract-templates";
+import { analyzeContractDiagnostics } from "@/lib/contract-diagnostics";
 import { SectionTabs, FINANCE_TABS } from "@/components/SectionTabs";
 import { Modal } from "@/components/Modal";
 
@@ -44,10 +53,15 @@ interface ContractListItem {
   id: string;
   contractNumber: string;
   title: string;
+  documentKind: ContractDocumentKind;
+  parentContractId: string | null;
   templateType: ContractTemplateType;
+  source: string;
+  currentVersion: number;
   clientId: string;
   clientCompany: string;
   clientName: string;
+  clientRegistrationStatus?: ClientRegistrationStatus;
   projectId: string | null;
   projectName: string | null;
   status: ContractDocStatus;
@@ -66,6 +80,8 @@ interface ContractListItem {
 
 interface ClientFull extends ClientTemplateData {
   id: string;
+  personType?: ClientPersonType;
+  registrationStatus?: ClientRegistrationStatus;
 }
 
 interface ProjectFull {
@@ -77,10 +93,12 @@ interface ProjectFull {
   monthlyFee: string | null;
   startDate: string | null;
   dueDate: string | null;
+  contractTerms?: ProjectContractTerms | null;
 }
 
-export default function ContratosPage() {
+function ContratosPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [contracts, setContracts] = useState<ContractListItem[]>([]);
   const [clients, setClients] = useState<ClientFull[]>([]);
   const [projects, setProjects] = useState<ProjectFull[]>([]);
@@ -90,9 +108,17 @@ export default function ContratosPage() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [kindFilter, setKindFilter] = useState("all");
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
+  const [autoOpenedFromQuery, setAutoOpenedFromQuery] = useState(false);
+  const [documentKind, setDocumentKind] =
+    useState<ContractDocumentKind>("contrato");
+  const [parentContractId, setParentContractId] = useState("");
+  const [source, setSource] = useState<"template" | "manual" | "openbot">(
+    "template"
+  );
   const [title, setTitle] = useState("");
   const [clientId, setClientId] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -109,6 +135,7 @@ export default function ContratosPage() {
   const [dueDate, setDueDate] = useState("");
   const [scope, setScope] = useState("");
   const [content, setContent] = useState("");
+  const [internalAuditNotes, setInternalAuditNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -116,6 +143,7 @@ export default function ContratosPage() {
     const qs = new URLSearchParams();
     if (search.trim()) qs.set("search", search.trim());
     if (statusFilter !== "all") qs.set("status", statusFilter);
+    if (kindFilter !== "all") qs.set("documentKind", kindFilter);
     const url = `/api/contracts?${qs.toString()}`;
 
     const cached = getCachedJson<{ contracts: ContractListItem[] }>(url);
@@ -155,7 +183,7 @@ export default function ContratosPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, statusFilter]);
+  }, [search, statusFilter, kindFilter]);
 
   useEffect(() => {
     if (!search.trim()) {
@@ -167,6 +195,8 @@ export default function ContratosPage() {
   }, [loadData, search]);
 
   function generateDraftText(overrides?: {
+    documentKind?: ContractDocumentKind;
+    parentContractId?: string;
     clientId?: string;
     projectId?: string;
     templateType?: ContractTemplateType;
@@ -182,17 +212,22 @@ export default function ContratosPage() {
   }) {
     const cId = overrides?.clientId ?? clientId;
     const pId = overrides?.projectId ?? projectId;
+    const parentId = overrides?.parentContractId ?? parentContractId;
     const client = clients.find((c) => c.id === cId);
     if (!client) return;
     const project = projects.find((p) => p.id === pId);
+    const parent = contracts.find((c) => c.id === parentId);
 
     const text = buildStandardContractText({
+      documentKind: overrides?.documentKind ?? documentKind,
+      parentContractNumber: parent?.contractNumber ?? null,
       templateType: overrides?.templateType ?? templateType,
       ipMode: overrides?.ipMode ?? ipMode,
       company,
       client,
       projectName: project?.name ?? null,
       scope: overrides?.scope ?? scope,
+      contractTerms: project?.contractTerms ?? null,
       totalValue: overrides?.totalValue ?? totalValue,
       setupValue: overrides?.setupValue ?? setupValue,
       monthlyFee: overrides?.monthlyFee ?? monthlyFee,
@@ -204,98 +239,208 @@ export default function ContratosPage() {
     setContent(text);
   }
 
-  function openNewContract() {
-    setFormError(null);
-    const defaultClient = clients[0];
-    const defaultProject = defaultClient
-      ? projects.find((p) => p.clientId === defaultClient.id)
-      : undefined;
+  const openNewContract = useCallback(
+    (prefill?: {
+      projectId?: string;
+      parentContractId?: string;
+      kind?: ContractDocumentKind;
+    }) => {
+      setFormError(null);
+      const parentDoc = prefill?.parentContractId
+        ? contracts.find((c) => c.id === prefill.parentContractId)
+        : undefined;
+      const targetProject = prefill?.projectId
+        ? projects.find((p) => p.id === prefill.projectId)
+        : parentDoc?.projectId
+          ? projects.find((p) => p.id === parentDoc.projectId)
+          : undefined;
+      const defaultClient = targetProject
+        ? clients.find((c) => c.id === targetProject.clientId)
+        : parentDoc
+          ? clients.find((c) => c.id === parentDoc.clientId)
+          : clients[0];
+      const defaultProject =
+        targetProject ??
+        (defaultClient
+          ? projects.find((p) => p.clientId === defaultClient.id)
+          : undefined);
 
-    const cId = defaultClient?.id ?? "";
-    const pId = defaultProject?.id ?? "";
-    const sold = defaultProject?.soldValue ?? "";
-    const fee = defaultProject?.monthlyFee ?? "";
-    const start =
-      defaultProject?.startDate?.slice(0, 10) ??
-      new Date().toISOString().slice(0, 10);
-    const due = defaultProject?.dueDate?.slice(0, 10) ?? "";
-    const desc = defaultProject?.description ?? "";
-    const tType: ContractTemplateType =
-      Number(fee) > 0 && Number(sold) === 0
-        ? "manutencao"
-        : Number(fee) > 0
-          ? "desenvolvimento_manutencao"
-          : "desenvolvimento";
+      const kind =
+        prefill?.kind ?? (parentDoc ? "aditivo" : "contrato");
+      const cId = defaultClient?.id ?? "";
+      const pId = defaultProject?.id ?? "";
+      const terms = defaultProject?.contractTerms ?? null;
+      const sold = defaultProject?.soldValue ?? "";
+      const fee =
+        defaultProject?.monthlyFee ??
+        (terms?.maintenance?.monthlyFee != null
+          ? String(terms.maintenance.monthlyFee)
+          : "");
+      const start =
+        defaultProject?.startDate?.slice(0, 10) ??
+        new Date().toISOString().slice(0, 10);
+      const due = defaultProject?.dueDate?.slice(0, 10) ?? "";
+      const desc = terms?.scopeSummary ?? defaultProject?.description ?? "";
+      const resolvedIp: ContractIpMode =
+        terms?.ipMode ?? "cessao_apos_quitacao";
+      const resolvedMethod = terms?.paymentMethod ?? "PIX";
+      const resolvedDueDay = String(terms?.dueDay ?? 10);
+      const tType: ContractTemplateType =
+        Number(fee) > 0 && Number(sold) === 0
+          ? "manutencao"
+          : Number(fee) > 0
+            ? "desenvolvimento_manutencao"
+            : "desenvolvimento";
 
-    setClientId(cId);
-    setProjectId(pId);
-    setTitle(
-      defaultProject
-        ? `Contrato — ${defaultProject.name}`
-        : defaultClient
-          ? `Contrato de Prestação de Serviços — ${defaultClient.company}`
-          : ""
-    );
-    setTemplateType(tType);
-    setIpMode("cessao_apos_quitacao");
-    setTotalValue(sold);
-    setSetupValue("");
-    setMonthlyFee(fee);
-    setDueDay("10");
-    setPaymentMethod("PIX");
-    setStartDate(start);
-    setDueDate(due);
-    setScope(desc);
-
-    if (defaultClient) {
-      setContent(
-        buildStandardContractText({
-          templateType: tType,
-          ipMode: "cessao_apos_quitacao",
-          company,
-          client: defaultClient,
-          projectName: defaultProject?.name ?? null,
-          scope: desc,
-          totalValue: sold,
-          setupValue: "",
-          monthlyFee: fee,
-          dueDay: 10,
-          paymentMethod: "PIX",
-          startDate: start,
-          dueDate: due,
-        })
+      setDocumentKind(kind);
+      setParentContractId(parentDoc?.id ?? "");
+      setSource("template");
+      setClientId(cId);
+      setProjectId(pId);
+      setTitle(
+        kind === "aditivo" && parentDoc
+          ? `Termo Aditivo — ${parentDoc.contractNumber}`
+          : kind === "tap" && defaultProject
+            ? `TAP — ${defaultProject.name}`
+            : defaultProject
+              ? `Contrato — ${defaultProject.name}`
+              : defaultClient
+                ? `Contrato de Prestação de Serviços — ${defaultClient.company}`
+                : ""
       );
-    } else {
-      setContent("");
-    }
+      setTemplateType(tType);
+      setIpMode(resolvedIp);
+      setTotalValue(kind === "aditivo" ? "" : sold);
+      setSetupValue("");
+      setMonthlyFee(kind === "aditivo" ? "" : fee);
+      setDueDay(resolvedDueDay);
+      setPaymentMethod(resolvedMethod);
+      setStartDate(start);
+      setDueDate(due);
+      setScope(desc);
+      setInternalAuditNotes("");
 
-    setModalOpen(true);
-  }
+      if (defaultClient) {
+        setContent(
+          buildStandardContractText({
+            documentKind: kind,
+            parentContractNumber: parentDoc?.contractNumber ?? null,
+            templateType: tType,
+            ipMode: resolvedIp,
+            company,
+            client: defaultClient,
+            projectName: defaultProject?.name ?? null,
+            scope: desc,
+            contractTerms: terms,
+            totalValue: kind === "aditivo" ? "" : sold,
+            setupValue: "",
+            monthlyFee: kind === "aditivo" ? "" : fee,
+            dueDay: Number(resolvedDueDay) || 10,
+            paymentMethod: resolvedMethod,
+            startDate: start,
+            dueDate: due,
+          })
+        );
+      } else {
+        setContent("");
+      }
+
+      setModalOpen(true);
+    },
+    [clients, projects, contracts, company]
+  );
+
+  // Abrir automaticamente se veio de /projetos/[id] ou /contratos/[id] (Criar Aditivo)
+  useEffect(() => {
+    if (autoOpenedFromQuery || loading || clients.length === 0) return;
+    const qProj = searchParams.get("projectId") ?? undefined;
+    const qParent = searchParams.get("parentContractId") ?? undefined;
+    const qKind = searchParams.get("kind") as ContractDocumentKind | null;
+    if (qProj || qParent) {
+      setAutoOpenedFromQuery(true);
+      openNewContract({
+        projectId: qProj,
+        parentContractId: qParent,
+        kind: qKind ?? undefined,
+      });
+    }
+  }, [autoOpenedFromQuery, loading, clients.length, searchParams, openNewContract]);
 
   function handleProjectPick(newProjectId: string) {
     setProjectId(newProjectId);
     const proj = projects.find((p) => p.id === newProjectId);
     if (!proj) return;
+    const terms = proj.contractTerms ?? null;
+    const fee =
+      proj.monthlyFee ??
+      (terms?.maintenance?.monthlyFee != null
+        ? String(terms.maintenance.monthlyFee)
+        : "");
+    const resolvedIp = terms?.ipMode ?? ipMode;
+    const resolvedMethod = terms?.paymentMethod ?? paymentMethod;
+    const resolvedDueDay = String(terms?.dueDay ?? dueDay);
+    const resolvedScope = terms?.scopeSummary ?? proj.description ?? "";
+
     setClientId(proj.clientId);
-    setTitle(`Contrato — ${proj.name}`);
+    setTitle(
+      documentKind === "tap"
+        ? `TAP — ${proj.name}`
+        : documentKind === "aditivo"
+          ? `Termo Aditivo — ${proj.name}`
+          : `Contrato — ${proj.name}`
+    );
     setTotalValue(proj.soldValue ?? "");
-    setMonthlyFee(proj.monthlyFee ?? "");
+    setMonthlyFee(fee);
+    setIpMode(resolvedIp);
+    setPaymentMethod(resolvedMethod);
+    setDueDay(resolvedDueDay);
     setStartDate(
       proj.startDate?.slice(0, 10) ?? new Date().toISOString().slice(0, 10)
     );
     setDueDate(proj.dueDate?.slice(0, 10) ?? "");
-    setScope(proj.description ?? "");
+    setScope(resolvedScope);
     generateDraftText({
       clientId: proj.clientId,
       projectId: proj.id,
+      ipMode: resolvedIp,
       totalValue: proj.soldValue ?? "",
-      monthlyFee: proj.monthlyFee ?? "",
+      monthlyFee: fee,
+      dueDay: resolvedDueDay,
+      paymentMethod: resolvedMethod,
       startDate:
         proj.startDate?.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
       dueDate: proj.dueDate?.slice(0, 10) ?? "",
-      scope: proj.description ?? "",
+      scope: resolvedScope,
     });
   }
+
+  const liveDiagnostics = useMemo(() => {
+    if (!modalOpen || !clientId) return null;
+    const cl = clients.find((c) => c.id === clientId) ?? null;
+    const pr = projects.find((p) => p.id === projectId) ?? null;
+    return analyzeContractDiagnostics({
+      company,
+      client: cl,
+      project: pr,
+      contract: {
+        totalValue: totalValue || null,
+        setupValue: setupValue || null,
+        monthlyFee: monthlyFee || null,
+        content,
+      },
+    });
+  }, [
+    modalOpen,
+    clientId,
+    projectId,
+    clients,
+    projects,
+    company,
+    totalValue,
+    setupValue,
+    monthlyFee,
+    content,
+  ]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -307,7 +452,10 @@ export default function ContratosPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title,
+          documentKind,
+          parentContractId: parentContractId || null,
           templateType,
+          source,
           clientId,
           projectId: projectId || null,
           status: "rascunho",
@@ -320,6 +468,7 @@ export default function ContratosPage() {
           dueDate: dueDate || null,
           ipMode,
           content,
+          internalAuditNotes: internalAuditNotes.trim() || null,
         }),
       });
       const json = await res.json();
@@ -334,20 +483,9 @@ export default function ContratosPage() {
     }
   }
 
-  async function handleQuickStatus(id: string, status: ContractDocStatus) {
-    setContracts((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, status } : c))
-    );
-    const res = await fetch(`/api/contracts/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (!res.ok) loadData();
-  }
-
   async function handleDelete(item: ContractListItem) {
-    if (!confirm(`Excluir o contrato ${item.contractNumber}?`)) return;
+    if (item.status === "assinado") return;
+    if (!confirm(`Excluir o documento ${item.contractNumber}?`)) return;
     const res = await fetch(`/api/contracts/${item.id}`, { method: "DELETE" });
     if (res.ok) loadData();
   }
@@ -362,19 +500,19 @@ export default function ContratosPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-[#141413]">
-            Contratos Jurídicos
+            Gestão Contratual &amp; Documentos Jurídicos
           </h1>
           <p className="mt-0.5 text-sm text-[#575751]">
-            Emissão padronizada em PDF com os dados do CNPJ da ValeMind, cláusulas legais e controle de assinatura.
+            Contratos, aditivos e TAPs com preenchimento automático, controle de versões, snapshots preservados, diagnóstico de pendências e padrão A4 jurídico.
           </p>
         </div>
         <button
           type="button"
-          onClick={openNewContract}
+          onClick={() => openNewContract()}
           className="inline-flex items-center gap-2 rounded-lg bg-[#0F766E] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
         >
           <Plus className="h-4 w-4" />
-          Emitir Contrato
+          Emitir Documento
         </button>
       </div>
 
@@ -385,10 +523,10 @@ export default function ContratosPage() {
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
             <div>
               <p className="font-semibold">
-                Configure o CNPJ e dados da ValeMind antes de emitir
+                Configure os dados jurídicos da ValeMind (Contratada) antes de emitir
               </p>
               <p className="text-xs text-amber-800">
-                Preencha uma única vez a Razão Social, CNPJ, endereço, representante legal e cidade/foro em Configurações para sair preenchido automaticamente em todos os contratos.
+                Preencha uma única vez Razão Social, CNPJ, endereço, representante legal, cargo, foro e dados bancários em Configurações.
               </p>
             </div>
           </div>
@@ -396,23 +534,37 @@ export default function ContratosPage() {
             href="/configuracoes"
             className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500"
           >
-            Configurar CNPJ agora
+            Configurar Contratada
           </Link>
         </div>
       ) : null}
 
       {/* Filters */}
       <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs md:grid-cols-12">
-        <div className="relative md:col-span-8">
+        <div className="relative md:col-span-6">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar número do contrato, título, cliente ou projeto..."
-            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-indigo-500 focus:bg-white focus:outline-none"
+            placeholder="Buscar número, título, cliente ou projeto..."
+            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>
-        <div className="md:col-span-4">
+        <div className="md:col-span-3">
+          <select
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value)}
+            className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"
+          >
+            <option value="all">Todos os tipos</option>
+            {CONTRACT_DOCUMENT_KINDS.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="md:col-span-3">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -430,7 +582,7 @@ export default function ContratosPage() {
 
       {loading ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-          Carregando contratos...
+          Carregando documentos contratuais...
         </div>
       ) : error ? (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
@@ -440,15 +592,15 @@ export default function ContratosPage() {
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
           <FileSignature className="mx-auto h-10 w-10 text-slate-300" />
           <h3 className="mt-3 text-base font-semibold text-slate-900">
-            Nenhum contrato jurídico emitido ainda
+            Nenhum documento contratual emitido ainda
           </h3>
           <p className="mt-1 text-sm text-slate-500">
-            Gere contratos padronizados em PDF com base nos dados dos clientes e projetos para assinatura eletrônica (Gov.br, Autentique ou ZapSign).
+            Emita contratos, aditivos ou TAPs a partir dos dados do cliente e projeto ou receba minutas da equipe PMO do OpenBot.
           </p>
           <button
             type="button"
-            onClick={openNewContract}
-            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            onClick={() => openNewContract()}
+            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59]"
           >
             <Plus className="h-4 w-4" />
             Emitir primeiro contrato
@@ -460,7 +612,7 @@ export default function ContratosPage() {
             <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Nº / Contrato</th>
+                  <th className="px-4 py-3">Nº / Documento</th>
                   <th className="px-4 py-3">Cliente / Projeto</th>
                   <th className="px-4 py-3">Valores</th>
                   <th className="px-4 py-3">Status</th>
@@ -471,24 +623,36 @@ export default function ContratosPage() {
                 {contracts.map((item) => {
                   const st = CONTRACT_DOC_STATUS_MAP[item.status];
                   const tpl = CONTRACT_TEMPLATE_MAP[item.templateType];
+                  const kindMeta = CONTRACT_DOCUMENT_KIND_MAP[item.documentKind];
+                  const isSigned = item.status === "assinado";
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5 align-top">
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                          {item.contractNumber}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            {item.contractNumber}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {kindMeta.shortLabel} · v{item.currentVersion}
+                          </span>
+                          {item.source === "openbot" ? (
+                            <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-800">
+                              OpenBot PMO
+                            </span>
+                          ) : null}
+                        </div>
                         <Link
                           href={`/contratos/${item.id}`}
-                          className="mt-1 block font-semibold text-slate-900 hover:text-indigo-600"
+                          className="mt-1 block font-semibold text-slate-900 hover:text-teal-700"
                         >
                           {item.title}
                         </Link>
-                        <p className="text-xs text-slate-400">{tpl.label}</p>
+                        <p className="text-xs text-slate-400">{tpl?.label}</p>
                       </td>
                       <td className="px-4 py-3.5 align-top">
                         <Link
                           href={`/clientes/${item.clientId}`}
-                          className="font-medium text-slate-800 hover:text-indigo-600 hover:underline"
+                          className="font-medium text-slate-800 hover:text-teal-700 hover:underline"
                         >
                           {item.clientCompany}
                         </Link>
@@ -496,7 +660,7 @@ export default function ContratosPage() {
                           <div>
                             <Link
                               href={`/projetos/${item.projectId}`}
-                              className="text-xs text-indigo-600 hover:underline"
+                              className="text-xs text-teal-700 hover:underline"
                             >
                               {item.projectName}
                             </Link>
@@ -519,35 +683,23 @@ export default function ContratosPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3.5 align-top">
-                        <select
-                          value={item.status}
-                          onChange={(e) =>
-                            handleQuickStatus(
-                              item.id,
-                              e.target.value as ContractDocStatus
-                            )
-                          }
-                          className={`rounded-full border px-2.5 py-1 text-xs font-medium focus:outline-none ${st.badgeClass}`}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium ${st.badgeClass}`}
                         >
-                          {CONTRACT_DOC_STATUSES.map((opt) => (
-                            <option
-                              key={opt.value}
-                              value={opt.value}
-                              className="bg-white text-slate-900"
-                            >
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          {isSigned ? <Lock className="h-3 w-3" /> : null}
+                          {st.label}
+                        </span>
                         {item.signedUrl ? (
-                          <a
-                            href={ensureExternalUrl(item.signedUrl)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
-                          >
-                            Link assinado <ExternalLink className="h-3 w-3" />
-                          </a>
+                          <div>
+                            <a
+                              href={ensureExternalUrl(item.signedUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+                            >
+                              Link assinado <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
                         ) : null}
                       </td>
                       <td className="px-4 py-3.5 align-top text-right">
@@ -559,14 +711,23 @@ export default function ContratosPage() {
                             <Printer className="h-3.5 w-3.5" />
                             Abrir / PDF
                           </Link>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item)}
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                            title="Excluir contrato"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          {!isSigned ? (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item)}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title="Excluir documento"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          ) : (
+                            <span
+                              className="rounded-lg p-1.5 text-emerald-700"
+                              title="Documento assinado — protegido contra exclusão e alterações"
+                            >
+                              <Lock className="h-4 w-4" />
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -578,37 +739,115 @@ export default function ContratosPage() {
         </div>
       )}
 
-      {/* Modal Emitir Contrato */}
+      {/* Modal Emitir Documento Contratual */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Emitir Contrato Padronizado"
-        description="Os dados da ValeMind, do cliente e do projeto são preenchidos automaticamente. Revise e ajuste qualquer cláusula antes de salvar."
+        title="Emitir Documento Contratual"
+        description="Preenche automaticamente dados da Contratada, do Cliente e do Projeto (incluindo parcelamento e entregáveis) ou recebe minuta personalizada do OpenBot."
         size="xl"
       >
         {clients.length === 0 ? (
           <div className="space-y-4 py-4 text-center">
             <p className="text-sm text-slate-600">
-              Para emitir um contrato jurídico, cadastre primeiro o cliente (com CNPJ/CPF opcional) na aba <strong>Clientes</strong> ou crie o projeto em <strong>Projetos</strong>.
+              Cadastre primeiro o cliente na aba <strong>Clientes</strong> antes de emitir um contrato.
             </p>
-            <div className="flex justify-center gap-2">
-              <Link
-                href="/clientes"
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-              >
-                Ir para Clientes
-              </Link>
-              <Link
-                href="/projetos"
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Ir para Projetos
-              </Link>
-            </div>
+            <Link
+              href="/clientes"
+              className="inline-block rounded-xl bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white"
+            >
+              Ir para Clientes
+            </Link>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Tipo de documento
+                </label>
+                <select
+                  value={documentKind}
+                  onChange={(e) => {
+                    const k = e.target.value as ContractDocumentKind;
+                    setDocumentKind(k);
+                    generateDraftText({ documentKind: k });
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                >
+                  {CONTRACT_DOCUMENT_KINDS.map((k) => (
+                    <option key={k.value} value={k.value}>
+                      {k.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Origem da minuta
+                </label>
+                <select
+                  value={source}
+                  onChange={(e) =>
+                    setSource(e.target.value as "template" | "manual" | "openbot")
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="template">Modelo ValeMind</option>
+                  <option value="openbot">Minuta OpenBot PMO</option>
+                  <option value="manual">Redação manual</option>
+                </select>
+              </div>
+              {documentKind === "aditivo" || documentKind === "anexo" ? (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Contrato principal vinculado
+                  </label>
+                  <select
+                    value={parentContractId}
+                    onChange={(e) => {
+                      setParentContractId(e.target.value);
+                      generateDraftText({ parentContractId: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">Selecionar contrato principal</option>
+                    {contracts
+                      .filter((c) => c.documentKind === "contrato")
+                      .map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.contractNumber} — {c.clientCompany}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                    Modelo jurídico
+                  </label>
+                  <select
+                    value={templateType}
+                    onChange={(e) => {
+                      const val = e.target.value as ContractTemplateType;
+                      setTemplateType(val);
+                      if (val !== "personalizado") {
+                        generateDraftText({ templateType: val });
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                  >
+                    {CONTRACT_TEMPLATE_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
                   Cliente (Contratante) *
@@ -619,10 +858,6 @@ export default function ContratosPage() {
                   onChange={(e) => {
                     const val = e.target.value;
                     setClientId(val);
-                    const c = clients.find((item) => item.id === val);
-                    if (c && !projectId) {
-                      setTitle(`Contrato de Prestação de Serviços — ${c.company}`);
-                    }
                     generateDraftText({ clientId: val });
                   }}
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
@@ -638,7 +873,7 @@ export default function ContratosPage() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Projeto vinculado (preenche valores e escopo)
+                  Projeto vinculado (preenche escopo, parcelas e valores)
                 </label>
                 <select
                   value={projectId}
@@ -656,7 +891,7 @@ export default function ContratosPage() {
 
               <div className="sm:col-span-2">
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Título do contrato *
+                  Título do documento *
                 </label>
                 <input
                   required
@@ -668,27 +903,32 @@ export default function ContratosPage() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Modelo de contrato
+                  Valor de desenvolvimento / projeto (R$)
                 </label>
-                <select
-                  value={templateType}
-                  onChange={(e) => {
-                    const val = e.target.value as ContractTemplateType;
-                    setTemplateType(val);
-                    generateDraftText({ templateType: val });
-                  }}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                >
-                  {CONTRACT_TEMPLATE_TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  inputMode="decimal"
+                  value={totalValue}
+                  onChange={(e) => setTotalValue(e.target.value)}
+                  placeholder="6300.00"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Propriedade Intelectual (Código)
+                  Mensalidade (R$)
+                </label>
+                <input
+                  inputMode="decimal"
+                  value={monthlyFee}
+                  onChange={(e) => setMonthlyFee(e.target.value)}
+                  placeholder="550.00"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Propriedade Intelectual
                 </label>
                 <select
                   value={ipMode}
@@ -705,51 +945,6 @@ export default function ContratosPage() {
                     </option>
                   ))}
                 </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Valor total do projeto (R$)
-                </label>
-                <input
-                  inputMode="decimal"
-                  value={totalValue}
-                  onChange={(e) => setTotalValue(e.target.value)}
-                  placeholder="10000.00"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Mensalidade (R$)
-                </label>
-                <input
-                  inputMode="decimal"
-                  value={monthlyFee}
-                  onChange={(e) => setMonthlyFee(e.target.value)}
-                  placeholder="1200.00"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Início / Prazo de entrega
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs"
-                  />
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs"
-                  />
-                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -770,7 +965,7 @@ export default function ContratosPage() {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Dia vencimento
+                    Dia venc.
                   </label>
                   <input
                     type="number"
@@ -782,76 +977,112 @@ export default function ContratosPage() {
                   />
                 </div>
               </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Resumo do escopo (entra na Cláusula 1ª)
-                </label>
-                <textarea
-                  rows={2}
-                  value={scope}
-                  onChange={(e) => setScope(e.target.value)}
-                  placeholder="Descreva os módulos, entregáveis e limites do escopo..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                />
-              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-indigo-50/70 px-3.5 py-2.5">
-              <span className="text-xs text-indigo-900">
-                Alterou valores, escopo ou datas acima? Clique para regerar o texto com os dados atualizados.
+            {/* Diagnóstico pré-emissão */}
+            {liveDiagnostics &&
+            (liveDiagnostics.summary.errors > 0 ||
+              liveDiagnostics.summary.placeholders > 0) ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                  Diagnóstico pré-emissão: {liveDiagnostics.summary.errors}{" "}
+                  pendência(s) cadastral/comercial ·{" "}
+                  {liveDiagnostics.summary.placeholders} campo(s) entre colchetes na minuta
+                </div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {[
+                    ...liveDiagnostics.commercialDivergences,
+                    ...liveDiagnostics.missingClientFields,
+                    ...liveDiagnostics.missingCompanyFields,
+                  ]
+                    .slice(0, 4)
+                    .map((issue, idx) => (
+                      <li key={idx}>{issue.message}</li>
+                    ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 px-3.5 py-2">
+              <span className="text-xs text-slate-700">
+                Gere o texto padrão com dados estruturados ou cole a minuta personalizada do OpenBot:
               </span>
               <button
                 type="button"
                 onClick={() => generateDraftText()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-2xs hover:bg-slate-50"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                Atualizar minuta
+                <Sparkles className="h-3.5 w-3.5 text-teal-700" />
+                Regenerar minuta padrão
               </button>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">
-                Minuta do contrato (editável) *
+                Texto da minuta (Markdown jurídico ou texto puro) *
               </label>
               <textarea
                 required
                 rows={12}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 font-mono text-xs leading-relaxed px-3.5 py-3 focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs leading-relaxed"
               />
-              <p className="mt-1 text-[11px] text-slate-400">
-                Recomendação: revise o texto-base uma vez com um advogado de confiança e confirme o enquadramento do CNAE do MEI com seu contador.
-              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Nota / auditoria interna jurídica (não aparece no PDF)
+              </label>
+              <textarea
+                rows={2}
+                value={internalAuditNotes}
+                onChange={(e) => setInternalAuditNotes(e.target.value)}
+                placeholder="Pendências internas, parecer PMO ou pontos a confirmar com o cliente..."
+                className="w-full rounded-xl border border-slate-200 p-2.5 text-xs"
+              />
             </div>
 
             {formError ? (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm text-rose-700">
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
                 {formError}
               </div>
             ) : null}
 
-            <div className="sticky bottom-0 -mx-6 -mb-5 flex justify-end gap-2 border-t border-slate-100 bg-white px-6 py-3.5">
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+                className="rounded-xl bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59] disabled:opacity-60"
               >
-                {saving ? "Emitindo..." : "Salvar e Abrir PDF"}
+                {saving ? "Salvando v1..." : "Salvar rascunho (v1)"}
               </button>
             </div>
           </form>
         )}
       </Modal>
     </div>
+  );
+}
+
+export default function ContratosPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+          Carregando gestão contratual...
+        </div>
+      }
+    >
+      <ContratosPageContent />
+    </Suspense>
   );
 }

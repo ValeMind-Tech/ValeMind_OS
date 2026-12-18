@@ -15,6 +15,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSignature,
   GitBranch,
   Globe,
   Lock,
@@ -27,6 +28,8 @@ import {
   Wallet,
 } from "lucide-react";
 import {
+  CONTRACT_DOC_STATUS_MAP,
+  CONTRACT_DOCUMENT_KIND_MAP,
   FINANCIAL_STATUS_MAP,
   PROJECT_STATUSES,
   PROJECT_STATUS_MAP,
@@ -35,8 +38,11 @@ import {
   TASK_STATUS_MAP,
 } from "@/lib/constants";
 import type {
+  ContractDocStatus,
+  ContractDocumentKind,
   FinancialStatus,
   ImportantLink,
+  ProjectContractTerms,
   ProjectStatus,
   TaskStatus,
 } from "@/db/schema";
@@ -54,6 +60,9 @@ import {
   type SimpleClient,
 } from "@/components/ProjectFormModal";
 import { TaskFormModal, type TaskRecord } from "@/components/TaskFormModal";
+import { ProjectContractTermsEditor } from "@/components/ProjectContractTermsEditor";
+import type { ContractDiagnosticsResult } from "@/lib/contract-diagnostics";
+import { normalizeInstallments } from "@/lib/contract-diagnostics";
 import type { SimpleUser } from "@/components/LeadFormModal";
 
 interface ProjectDetailResponse {
@@ -61,6 +70,7 @@ interface ProjectDetailResponse {
     clientCompany: string;
     clientName: string;
     ownerName: string | null;
+    contractTerms?: ProjectContractTerms | null;
     participants: { id: string; name: string; email: string }[];
     createdAt: string;
     updatedAt: string;
@@ -75,6 +85,22 @@ interface ProjectDetailResponse {
     paymentMethod: string | null;
     active: boolean;
   } | null;
+  contractDocuments?: {
+    id: string;
+    contractNumber: string;
+    title: string;
+    documentKind: ContractDocumentKind;
+    parentContractId: string | null;
+    status: ContractDocStatus;
+    currentVersion: number;
+    source: string;
+    totalValue: string | null;
+    monthlyFee: string | null;
+    signedUrl: string | null;
+    signedAt: string | null;
+    updatedAt: string;
+  }[];
+  contractDiagnostics?: ContractDiagnosticsResult;
   financialEntries?: {
     id: string;
     description: string;
@@ -118,6 +144,7 @@ export default function ProjetoDetalhePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskRecord | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>(
@@ -287,11 +314,18 @@ export default function ProjetoDetalhePage() {
   const {
     project,
     tasks: projectTasks = [],
+    contractDocuments = [],
+    contractDiagnostics,
     financialEntries = [],
     meetings: projectMeetings = [],
     secrets: projectSecrets = [],
     activities,
   } = data;
+  const terms = project.contractTerms ?? null;
+  const normalizedInst = normalizeInstallments(
+    terms?.installments,
+    Number(project.soldValue ?? 0)
+  );
   const st = PROJECT_STATUS_MAP[project.status];
   const overdue = isProjectOverdue(project.dueDate, project.status);
 
@@ -590,17 +624,158 @@ export default function ProjetoDetalhePage() {
             )}
           </section>
 
-          {/* Descrição & Observações */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="text-base font-semibold text-slate-900">
-              Escopo e detalhes
-            </h2>
-            <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">
-              {project.description || "Nenhuma descrição cadastrada para este projeto."}
+          {/* Descrição, Condições Comerciais, Escopo & TAP */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Escopo, Condições Comerciais &amp; TAP
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Base estruturada para geração de contratos, aditivos e conferência PMO.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTermsOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100/70"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Estruturar escopo / parcelas / TAP
+              </button>
+            </div>
+
+            <p className="whitespace-pre-wrap text-sm text-slate-700">
+              {terms?.scopeSummary ||
+                project.description ||
+                "Nenhuma descrição cadastrada para este projeto."}
             </p>
 
+            {normalizedInst.items.length > 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div className="mb-2 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">
+                    Parcelamento estruturado ({normalizedInst.totalPercentage}%)
+                  </span>
+                  <span className="font-semibold text-slate-900">
+                    {formatCurrency(normalizedInst.totalAmount)}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-200/70 text-xs">
+                  {normalizedInst.items.map((inst, idx) => (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-slate-900">
+                          {inst.label}
+                        </span>
+                        {inst.computedPercentage !== null ? (
+                          <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {inst.computedPercentage}%
+                          </span>
+                        ) : null}
+                        {inst.milestone ? (
+                          <p className="text-[11px] text-slate-500">
+                            {inst.milestone}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {formatCurrency(inst.computedAmount)}
+                        </span>
+                        <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-slate-600">
+                          {inst.status ?? "previsto"}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {terms?.maintenance?.enabled ? (
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 text-xs text-emerald-950">
+                <strong>Manutenção / Fase Mensal:</strong>{" "}
+                {terms.maintenance.durationMonths
+                  ? `${terms.maintenance.durationMonths} mensalidades de `
+                  : "Mensalidade de "}
+                <strong>
+                  {formatCurrency(
+                    terms.maintenance.monthlyFee ?? project.monthlyFee
+                  )}
+                </strong>
+                {terms.maintenance.durationMonths &&
+                Number(terms.maintenance.monthlyFee ?? project.monthlyFee ?? 0) > 0
+                  ? ` (total mínimo c/ desenvolvimento: ${formatCurrency(
+                      Number(project.soldValue ?? 0) +
+                        terms.maintenance.durationMonths *
+                          Number(terms.maintenance.monthlyFee ?? project.monthlyFee)
+                    )})`
+                  : ""}
+                {terms.maintenance.postPhaseModel
+                  ? ` · Pós-fase: ${terms.maintenance.postPhaseModel}`
+                  : ""}
+              </div>
+            ) : null}
+
+            {terms?.deliverables && terms.deliverables.length > 0 ? (
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Entregáveis ({terms.deliverables.length})
+                </p>
+                <div className="space-y-1.5">
+                  {terms.deliverables.map((d, i) => (
+                    <div
+                      key={i}
+                      className="rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
+                    >
+                      <span className="font-mono font-semibold text-slate-700">
+                        {d.code || `E${i + 1}`}
+                      </span>{" "}
+                      <strong className="text-slate-900">{d.title}</strong>
+                      {d.description ? (
+                        <p className="mt-0.5 text-slate-600">{d.description}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {terms?.exclusions && terms.exclusions.length > 0 ? (
+              <div>
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Exclusões expressas ({terms.exclusions.length})
+                </p>
+                <ul className="list-disc space-y-0.5 pl-4 text-xs text-slate-600">
+                  {terms.exclusions.map((ex, i) => (
+                    <li key={i}>{ex}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {terms?.tap ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">
+                    TAP ({terms.tap.version || "v1.0"})
+                  </span>
+                  <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700">
+                    {terms.tap.status || "rascunho"}
+                  </span>
+                </div>
+                {terms.tap.objectives ? (
+                  <p className="mt-1 text-slate-600">{terms.tap.objectives}</p>
+                ) : null}
+              </div>
+            ) : null}
+
             {project.notes ? (
-              <div className="mt-4 border-t border-slate-100 pt-4">
+              <div className="border-t border-slate-100 pt-3">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Observações operacionais
                 </p>
@@ -609,6 +784,92 @@ export default function ProjetoDetalhePage() {
                 </p>
               </div>
             ) : null}
+          </section>
+
+          {/* Contratos, Aditivos e TAP vinculados */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileSignature className="h-5 w-5 text-teal-700" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  Contratos, Aditivos &amp; TAP ({contractDocuments.length})
+                </h2>
+              </div>
+              <Link
+                href={`/contratos?projectId=${project.id}`}
+                className="inline-flex items-center gap-1 rounded-xl bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Emitir contrato / aditivo
+              </Link>
+            </div>
+
+            {contractDiagnostics &&
+            (contractDiagnostics.summary.errors > 0 ||
+              contractDiagnostics.commercialDivergences.length > 0) ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                <p className="font-semibold">
+                  Diagnóstico contratual: {contractDiagnostics.summary.errors}{" "}
+                  pendência(s) obrigatória(s) e{" "}
+                  {contractDiagnostics.summary.warnings} alerta(s)
+                </p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {[
+                    ...contractDiagnostics.commercialDivergences,
+                    ...contractDiagnostics.missingClientFields,
+                    ...contractDiagnostics.missingCompanyFields,
+                  ]
+                    .slice(0, 4)
+                    .map((issue, idx) => (
+                      <li key={idx}>{issue.message}</li>
+                    ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {contractDocuments.length === 0 ? (
+              <p className="text-sm text-slate-500">
+                Nenhum contrato, aditivo ou TAP emitido para este projeto ainda.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {contractDocuments.map((doc) => {
+                  const dst = CONTRACT_DOC_STATUS_MAP[doc.status];
+                  const kindMeta = CONTRACT_DOCUMENT_KIND_MAP[doc.documentKind];
+                  return (
+                    <Link
+                      key={doc.id}
+                      href={`/contratos/${doc.id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0 hover:bg-slate-50/70"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                            {doc.contractNumber}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {kindMeta.shortLabel} · v{doc.currentVersion}
+                          </span>
+                          {doc.source === "openbot" ? (
+                            <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-medium text-teal-800">
+                              OpenBot PMO
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-1 truncate font-semibold text-slate-900">
+                          {doc.title}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${dst.badgeClass}`}
+                      >
+                        {dst.label}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* Links Técnicos & Importantes */}
@@ -1017,6 +1278,17 @@ export default function ProjetoDetalhePage() {
         users={users}
         clients={clients}
         initialProject={project}
+      />
+
+      <ProjectContractTermsEditor
+        open={termsOpen}
+        onClose={() => setTermsOpen(false)}
+        onSaved={loadData}
+        projectId={project.id}
+        projectName={project.name}
+        soldValue={project.soldValue}
+        monthlyFee={project.monthlyFee}
+        initialTerms={terms}
       />
 
       <TaskFormModal

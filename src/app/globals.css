@@ -69,14 +69,90 @@ body {
 
 @media print {
   @page {
-    size: A4;
-    margin: 18mm 16mm;
+    size: A4 portrait;
+    margin: 22mm 20mm 24mm 22mm;
+    @bottom-right {
+      content: "Página " counter(page) " de " counter(pages);
+      font-family: Georgia, "Times New Roman", Times, serif;
+      font-size: 8.5pt;
+      color: #222222;
+    }
   }
 
   body {
     background: #ffffff !important;
-    color: #141413 !important;
+    color: #000000 !important;
   }
+
+  .legal-doc-sheet {
+    width: auto !important;
+    max-width: none !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .legal-doc-heading,
+  .legal-doc-clause {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .legal-doc-signatures,
+  .legal-doc-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+/* Padrão jurídico sóbrio A4 (tela e impressão) */
+.legal-doc-sheet {
+  font-family: Georgia, "Times New Roman", "Liberation Serif", Times, serif;
+  color: #000000;
+  background-color: #ffffff;
+  font-size: 10.75pt;
+  line-height: 1.58;
+  text-rendering: optimizeLegibility;
+}
+
+.legal-doc-sheet p {
+  text-align: justify;
+  hyphens: auto;
+  margin-top: 0;
+  margin-bottom: 0.72em;
+}
+
+.legal-doc-signatures p {
+  text-align: left;
+  hyphens: none;
+}
+
+.legal-doc-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9em 0 1.1em 0;
+  font-size: 9.75pt;
+  line-height: 1.42;
+}
+
+.legal-doc-table th,
+.legal-doc-table td {
+  border: 1px solid #000000;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  color: #000000;
+}
+
+.legal-doc-table th {
+  background-color: #f2f2f2;
+  font-weight: 700;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 /* Editor de Ata de Reunião (Tiptap) */
